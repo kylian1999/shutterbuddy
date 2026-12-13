@@ -4,10 +4,12 @@ import io.github.kylian1999.shutterbridge.tr
 import io.github.kylian1999.shutterbridge.R
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.MacAddress
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiNetworkSpecifier
+import androidx.annotation.RequiresApi
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.IOException
 import java.net.Inet4Address
@@ -20,6 +22,7 @@ import kotlin.coroutines.resumeWithException
  */
 class WifiLink(context: Context) {
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    private val prefs = context.applicationContext.getSharedPreferences("wifi_bssid", Context.MODE_PRIVATE)
     private var callback: ConnectivityManager.NetworkCallback? = null
 
     class Connected(val network: Network, val cameraAddress: String)
@@ -28,36 +31,51 @@ class WifiLink(context: Context) {
     suspend fun connect(ssid: String, password: String, onLost: () -> Unit): Connected =
         suspendCancellableCoroutine { cont ->
             release()
+            // With the camera's own access point pinned, Android connects straight away once
+            // you allowed it before; with the name alone it asks again every time, and only
+            // after a scan has found the camera.
+            val pinned = rememberedBssid(ssid)
             val specifier = WifiNetworkSpecifier.Builder()
                 .setSsid(ssid)
                 .setWpa2Passphrase(password)
+                .apply { pinned?.let { runCatching { setBssid(MacAddress.fromString(it)) } } }
                 .build()
+            android.util.Log.i("ShutterBuddy", "Joining camera Wi-Fi" + if (pinned != null) " (known access point)" else "")
             val request = NetworkRequest.Builder()
                 .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
                 .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .setNetworkSpecifier(specifier)
                 .build()
-            val cb = object : ConnectivityManager.NetworkCallback() {
-                private var resumed = false
+            var resumed = false
+            val events = object : LinkEvents {
+                override fun capabilities(network: Network, caps: NetworkCapabilities) {
+                    remember(ssid, (caps.transportInfo as? android.net.wifi.WifiInfo)?.bssid)
+                }
 
-                override fun onAvailable(network: Network) {
+                override fun available(network: Network) {
                     if (resumed) return
                     resumed = true
                     logLink(network)
                     cont.resume(Connected(network, cameraAddress(network)))
                 }
 
-                override fun onUnavailable() {
+                override fun unavailable() {
                     if (resumed) return
                     resumed = true
-                    cont.resumeWithException(
-                        IOException(tr(R.string.err_wifi_unavailable))
-                    )
+                    // A pinned access point that is not found: try by name alone next time.
+                    if (pinned != null) forget(ssid)
+                    cont.resumeWithException(IOException(tr(R.string.err_wifi_unavailable)))
                 }
 
-                override fun onLost(network: Network) {
+                override fun lost(network: Network) {
                     if (resumed) onLost()
                 }
+            }
+            // On Android 12+ ask for the access point's address too, so it can be pinned next time.
+            val cb = if (android.os.Build.VERSION.SDK_INT >= 31) {
+                LinkCallback(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO, events)
+            } else {
+                LinkCallback(events)
             }
             callback = cb
             connectivity.requestNetwork(request, cb, TIMEOUT_MS)
@@ -94,6 +112,15 @@ class WifiLink(context: Context) {
         "${info.frequency} MHz, RSSI ${info.rssi} dBm, rx $rx / tx $tx Mbps"
     }.getOrDefault("no details")
 
+    private fun rememberedBssid(ssid: String): String? = prefs.getString(ssid, null)?.takeIf(::usableBssid)
+
+    private fun remember(ssid: String, bssid: String?) {
+        if (bssid == null || !usableBssid(bssid)) return
+        if (prefs.getString(ssid, null) != bssid) prefs.edit().putString(ssid, bssid.lowercase()).apply()
+    }
+
+    private fun forget(ssid: String) = prefs.edit().remove(ssid).apply()
+
     fun release() {
         callback?.let { runCatching { connectivity.unregisterNetworkCallback(it) } }
         callback = null
@@ -113,8 +140,40 @@ class WifiLink(context: Context) {
         return DEFAULT_CAMERA_ADDRESS
     }
 
+    private interface LinkEvents {
+        fun capabilities(network: Network, caps: NetworkCapabilities)
+        fun available(network: Network)
+        fun unavailable()
+        fun lost(network: Network)
+    }
+
+    private class LinkCallback : ConnectivityManager.NetworkCallback {
+        private val events: LinkEvents
+
+        constructor(events: LinkEvents) : super() { this.events = events }
+
+        @RequiresApi(31)
+        constructor(flags: Int, events: LinkEvents) : super(flags) { this.events = events }
+
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = events.capabilities(network, caps)
+        override fun onAvailable(network: Network) = events.available(network)
+        override fun onUnavailable() = events.unavailable()
+        override fun onLost(network: Network) = events.lost(network)
+    }
+
     companion object {
-        private const val TIMEOUT_MS = 30_000
+        /** A real access point address; Android hands out 02:00:00:00:00:00 when it hides it. */
+        fun usableBssid(bssid: String): Boolean =
+            BSSID.matches(bssid) && !bssid.equals("02:00:00:00:00:00", ignoreCase = true) &&
+                !bssid.equals("00:00:00:00:00:00", ignoreCase = true) && !bssid.equals("ff:ff:ff:ff:ff:ff", ignoreCase = true)
+
+        private val BSSID = Regex("[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}")
+
+        /**
+         * Time for Android to find the camera, ask you, and join. Finding it alone can take
+         * 15 to 20 seconds on some phones, so 30 seconds was often just too short.
+         */
+        private const val TIMEOUT_MS = 60_000
         const val DEFAULT_CAMERA_ADDRESS = "192.168.122.1"
     }
 }

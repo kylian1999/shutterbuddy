@@ -132,6 +132,11 @@ object CameraPresence {
             // Another of your cameras: when it turns on, it becomes the active camera.
             val other = CameraStore.byAddress(app, address) ?: return
             if (!present) return
+            // You are setting up a new camera: keep it, do not jump back to one you already have.
+            if (s.bleAddress.isBlank()) {
+                Log.i(TAG, "Presence: another saved camera turned on; staying on the camera being set up")
+                return
+            }
             Log.i(TAG, "Presence: another saved camera turned on, switching to it")
             CameraStore.activate(app, other.id)
             s = Settings(app).state.value
