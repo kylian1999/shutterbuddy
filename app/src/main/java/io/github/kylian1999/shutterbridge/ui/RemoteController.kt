@@ -87,7 +87,8 @@ class RemoteController(app: Application) {
                 before?.join()
                 while (true) {
                     val liveSince = try {
-                        runOnce(cameraId, onJoined = { network.leave(left); left = null }, onKnown = { cameraId = it })
+                        // After a drop the network is often still there: keep it for the next try.
+                        runOnce(cameraId, again = _state.value is RemoteState.Live, onKnown = { cameraId = it }, onLeft = { left = it })
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -118,17 +119,16 @@ class RemoteController(app: Application) {
     private class NoDetailsException : Exception(tr(R.string.err_need_wifi_details))
 
     /** One connection from start to end. Returns when it dropped, with the moment it went live. */
-    private suspend fun runOnce(usedId: String?, onJoined: () -> Unit, onKnown: (String) -> Unit): Long {
+    private suspend fun runOnce(usedId: String?, again: Boolean, onKnown: (String) -> Unit, onLeft: (CameraNetwork.Lease) -> Unit): Long {
         val id = usedId ?: throw NoDetailsException()
         // Over Bluetooth the camera hands over its network details: nothing to type.
-        updateWifiFromCamera(id)
+        if (!again) updateWifiFromCamera(id)
         val camera = CameraStore.list.byId(id)?.takeIf { it.hasWifi } ?: throw NoDetailsException()
         val (lease, remote) = connector.connect(
             network, camera.wifiSsid.trim(), camera.wifiPassword.trim(),
             // Stops waiting for the camera; the loop below then ends and connects again.
-            onLost = { session?.abort() },
+            onLost = { session?.abort() }, again,
         ) { sockets, host -> SonyWifi.openForRemote(sockets, host, camera.protocol, camera.impliedModel) }
-        onJoined()
         session = remote
         try {
             val cameraId = CameraStore.recognise(remote.identity, remote.protocol, id).also(onKnown)
@@ -147,7 +147,7 @@ class RemoteController(app: Application) {
             commands.clear()
             _busy.value = false
             withContext(NonCancellable + worker) { runCatching { remote.close() } }
-            network.leave(lease)
+            onLeft(lease)
         }
     }
 

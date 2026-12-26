@@ -108,7 +108,7 @@ class WebCamera private constructor(
             }
         }
         folder(root, 0)
-        CardListing(files.sortedByDescending { it.cameraTime }, unread)
+        CardListing(files.sortedByDescending { it.cameraTime }, unread).also { listed = it.files }
     }
 
     /**
@@ -150,7 +150,7 @@ class WebCamera private constructor(
     }
 
     override fun relocate(file: CameraFile): CameraFile? {
-        if (items.isEmpty()) listed = listFiles().files
+        if (items.isEmpty()) listFiles()
         return listed.firstOrNull { it.key == file.key }
     }
     private var listed: List<CameraFile> = emptyList()

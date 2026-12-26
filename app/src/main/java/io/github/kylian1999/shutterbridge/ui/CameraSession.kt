@@ -247,9 +247,9 @@ object CameraSession {
 
     private class NoDetailsException : Exception(tr(R.string.err_need_wifi_details))
 
-    private suspend fun openWifi(camera: CameraProfile): Pair<CameraNetwork.Lease, CameraSource> {
+    private suspend fun openWifi(camera: CameraProfile, again: Boolean = false): Pair<CameraNetwork.Lease, CameraSource> {
         if (!camera.hasWifi) throw NoDetailsException()
-        return connector.connect(network, camera.wifiSsid.trim(), camera.wifiPassword.trim(), { scope.launch { networkLost() } }) { sockets, host ->
+        return connector.connect(network, camera.wifiSsid.trim(), camera.wifiPassword.trim(), { scope.launch { networkLost() } }, again) { sockets, host ->
             SonyWifi.openForImport(sockets, host, camera.protocol)
         }
     }
@@ -294,7 +294,7 @@ object CameraSession {
         for (attempt in 1..attempts) {
             delay(1_500L * attempt)
             val (lease, source) = try {
-                if (old.source is MtpCamera) null to waitForUsb() else openWifi(CameraStore.list.byId(old.cameraId) ?: return null)
+                if (old.source is MtpCamera) null to waitForUsb() else openWifi(CameraStore.list.byId(old.cameraId) ?: return null, again = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

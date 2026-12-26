@@ -74,8 +74,11 @@ class CameraNetwork(
     /**
      * Joins the network, or takes it over when the phone is on it already. [onLost] is called
      * when the network goes away later, unless the lease was given up or taken over by then.
+     *
+     * With [again] (the connection just dropped) only the access point it was on is looked for:
+     * asking for the name would put Android's question on the screen in the middle of an import.
      */
-    suspend fun join(ssid: String, password: String, onLost: () -> Unit): Lease = joining.withLock {
+    suspend fun join(ssid: String, password: String, again: Boolean = false, onLost: () -> Unit): Lease = joining.withLock {
         synchronized(lock) {
             val h = held
             val network = h?.lease?.network
@@ -90,6 +93,7 @@ class CameraNetwork(
         val pinned = accessPoints[ssid]
         if (pinned != null) {
             attempt(ssid, password, pinned, pinnedTimeoutMs, onLost)?.let { return@withLock it }
+            if (again) throw IOException(tr(R.string.err_wifi_unavailable))
             accessPoints.forget(ssid)
         }
         attempt(ssid, password, null, timeoutMs, onLost) ?: throw IOException(tr(R.string.err_wifi_unavailable))
@@ -112,6 +116,8 @@ class CameraNetwork(
                 override fun lost() {
                     val lease = synchronized(lock) { h.up = false; h.lease }
                     drop(h) // the request is of no use any more; the next join makes a new one
+                    // Gone before it was really there: whoever is waiting must not wait forever.
+                    if (answered.compareAndSet(false, true)) cont.resume(null)
                     lease?.onLost?.invoke()
                 }
             }

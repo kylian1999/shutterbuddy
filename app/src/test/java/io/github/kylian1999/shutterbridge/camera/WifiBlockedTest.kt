@@ -11,12 +11,12 @@ class WifiBlockedTest {
     @Test fun vpnLockdownIsRecognised() {
         // As seen on a Pixel with a VPN and "Block connections without VPN" on.
         val e = SocketException("Binding socket to network 166 failed: EPERM (Operation not permitted)")
-        assertTrue(WifiLink.isPermissionDenied(e))
-        assertTrue(WifiLink.isPermissionDenied(IOException("open failed", e)))
+        assertTrue(AndroidWifi.isPermissionDenied(e))
+        assertTrue(AndroidWifi.isPermissionDenied(IOException("open failed", e)))
     }
 
     @Test fun otherFailuresAreNot() {
-        assertFalse(WifiLink.isPermissionDenied(SocketTimeoutException("connect timed out")))
-        assertFalse(WifiLink.isPermissionDenied(IOException("Connection refused")))
+        assertFalse(AndroidWifi.isPermissionDenied(SocketTimeoutException("connect timed out")))
+        assertFalse(AndroidWifi.isPermissionDenied(IOException("Connection refused")))
     }
 }

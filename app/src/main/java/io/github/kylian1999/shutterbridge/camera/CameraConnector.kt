@@ -59,11 +59,11 @@ class CameraConnector(
      * going down (the camera was just switched to another mode), joins once more.
      */
     suspend fun <T : Closeable> connect(
-        network: CameraNetwork, ssid: String, password: String, onLost: () -> Unit, open: (SocketFactory, String) -> T,
+        network: CameraNetwork, ssid: String, password: String, onLost: () -> Unit, again: Boolean = false, open: (SocketFactory, String) -> T,
     ): Pair<CameraNetwork.Lease, T> {
         var secondTry = false
         while (true) {
-            val lease = network.join(ssid, password, onLost)
+            val lease = network.join(ssid, password, again, onLost)
             try {
                 return lease to open(lease.network, open)
             } catch (e: Exception) {
