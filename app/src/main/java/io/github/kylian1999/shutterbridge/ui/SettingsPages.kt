@@ -215,7 +215,7 @@ private fun Feature(icon: androidx.compose.ui.graphics.vector.ImageVector, label
 @Composable
 fun AddCameraPage(vm: AppViewModel, onDone: () -> Unit) {
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.startAddCamera() }
-    val s by vm.settings.state.collectAsStateWithLifecycle()
+    val draft by vm.draft.collectAsStateWithLifecycle()
     var name by rememberSaveable { mutableStateOf("") }
     var ssid by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
@@ -230,7 +230,7 @@ fun AddCameraPage(vm: AppViewModel, onDone: () -> Unit) {
     )
     val cancel = { vm.cancelAddCamera(); onDone() }
     androidx.activity.compose.BackHandler(onBack = cancel)
-    val paired = s.bleAddress.isNotBlank()
+    val paired = draft?.paired == true
     val wifiOk = ssid.isNotBlank() && password.length >= 8
     val card = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
 
@@ -246,7 +246,7 @@ fun AddCameraPage(vm: AppViewModel, onDone: () -> Unit) {
         }
 
         Text(tr(R.string.add_step_bluetooth), style = MaterialTheme.typography.titleMedium)
-        CameraLinkCard(vm)
+        CameraLinkCard(vm, draft)
 
         Card(colors = card) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -267,7 +267,7 @@ fun AddCameraPage(vm: AppViewModel, onDone: () -> Unit) {
         }
 
         Button(
-            onClick = { vm.finishAddCamera(name, if (wifiOk) ssid else "", password); onDone() },
+            onClick = { if (vm.finishAddCamera(name, if (wifiOk) ssid else "", if (wifiOk) password else "")) onDone() },
             enabled = paired || wifiOk,
             modifier = Modifier.fillMaxWidth(),
         ) { Text(tr(R.string.add_save)) }

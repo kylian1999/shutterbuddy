@@ -1,70 +1,35 @@
 package io.github.kylian1999.shutterbridge.ui
 
-import io.github.kylian1999.shutterbridge.trp
-import io.github.kylian1999.shutterbridge.tr
-import io.github.kylian1999.shutterbridge.R
 import android.app.Application
-import android.app.PendingIntent
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import android.graphics.BitmapFactory
+import android.content.IntentSender
 import android.hardware.usb.UsbDevice
-import android.hardware.usb.UsbManager
-import android.util.LruCache
+import androidx.annotation.StringRes
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.core.content.ContextCompat
-import androidx.core.content.IntentCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.asCoroutineDispatcher
+import io.github.kylian1999.shutterbridge.R
+import io.github.kylian1999.shutterbridge.camera.CameraFile
+import io.github.kylian1999.shutterbridge.camera.MediaKind
+import io.github.kylian1999.shutterbridge.data.CameraList
+import io.github.kylian1999.shutterbridge.data.CameraProfile
+import io.github.kylian1999.shutterbridge.data.CameraStore
+import io.github.kylian1999.shutterbridge.data.DiagLog
+import io.github.kylian1999.shutterbridge.data.ImportedFiles
+import io.github.kylian1999.shutterbridge.data.ImportedStore
+import io.github.kylian1999.shutterbridge.data.MediaLog
+import io.github.kylian1999.shutterbridge.data.Settings
+import io.github.kylian1999.shutterbridge.geo.CameraPairing
+import io.github.kylian1999.shutterbridge.geo.CameraPresence
+import io.github.kylian1999.shutterbridge.geo.FoundCamera
+import io.github.kylian1999.shutterbridge.geo.LocationService
+import io.github.kylian1999.shutterbridge.geo.TrackStore
+import io.github.kylian1999.shutterbridge.tr
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import io.github.kylian1999.shutterbridge.camera.CameraFile
-import io.github.kylian1999.shutterbridge.camera.CameraSource
-import io.github.kylian1999.shutterbridge.camera.MediaKind
-import io.github.kylian1999.shutterbridge.camera.MtpCamera
-import io.github.kylian1999.shutterbridge.camera.WifiCamera
-import io.github.kylian1999.shutterbridge.camera.WifiLink
-import io.github.kylian1999.shutterbridge.data.ImportedStore
-import io.github.kylian1999.shutterbridge.data.Settings
-import io.github.kylian1999.shutterbridge.geo.CameraPairing
-import io.github.kylian1999.shutterbridge.geo.FoundCamera
-import io.github.kylian1999.shutterbridge.geo.CameraPresence
-import io.github.kylian1999.shutterbridge.geo.LocationService
-import io.github.kylian1999.shutterbridge.geo.TrackStore
-import io.github.kylian1999.shutterbridge.transfer.ImportProgress
-import io.github.kylian1999.shutterbridge.transfer.ImportResult
-import io.github.kylian1999.shutterbridge.transfer.Importer
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 
-sealed interface CameraState {
-    data object NoCamera : CameraState
-    data object WaitingForPermission : CameraState
-    data class Reading(val count: Int, val viaWifi: Boolean = false) : CameraState
-    data class Ready(
-        val model: String,
-        val files: List<CameraFile>,
-        val viaWifi: Boolean = false,
-        val status: io.github.kylian1999.shutterbridge.camera.CameraStatus = io.github.kylian1999.shutterbridge.camera.CameraStatus(),
-        /** Not null while [files] is the list from last time and the card is read again (files read so far). */
-        val refreshing: Int? = null,
-    ) : CameraState
-    data class Failed(val message: String, val viaWifi: Boolean = false) : CameraState
-}
-
-sealed interface ImportState {
-    data object Idle : ImportState
-    data class Running(val progress: ImportProgress?, val total: Int, val stopping: Boolean = false, val reconnecting: Boolean = false) : ImportState
-    data class Done(val result: ImportResult) : ImportState
-}
-
-enum class Filter(@androidx.annotation.StringRes val labelId: Int) {
+enum class Filter(@StringRes val labelId: Int) {
     ALL(R.string.filter_all), PHOTOS(R.string.filter_photos), VIDEOS(R.string.filter_videos), NEW(R.string.filter_new);
 
     val label: String get() = tr(labelId)
@@ -72,9 +37,9 @@ enum class Filter(@androidx.annotation.StringRes val labelId: Int) {
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     val settings = Settings(app)
-    val imported = ImportedStore(app)
+    val imported = ImportedStore.get(app)
     val pairing = CameraPairing(app)
-    val remote = RemoteController(app, viewModelScope, settings)
+    val remote = RemoteController(app)
 
     /** The import connection lives in [CameraSession], so an import goes on when the screen goes. */
     val cameraState: StateFlow<CameraState> = CameraSession.state
@@ -96,15 +61,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         CameraSession.init(app)
         CameraSession.findCamera()
         viewModelScope.launch {
+            var last: String? = null
             remote.state.collect { s ->
-                io.github.kylian1999.shutterbridge.data.DiagLog.trace("remote") {
-                    when (s) {
-                        is RemoteState.Failed -> "Failed: ${s.message}"
-                        is RemoteState.Live -> "Live ${s.model}"
-                        RemoteState.Connecting -> "Connecting"
-                        RemoteState.Off -> "Off"
-                    }
+                val line = when (s) {
+                    is RemoteState.Failed -> "Failed: ${s.message}"
+                    is RemoteState.Live -> if (s.reconnecting) "Reconnecting" else "Live"
+                    RemoteState.Connecting -> "Connecting"
+                    RemoteState.Off -> "Off"
                 }
+                // Live comes by with every frame; once is enough for the log.
+                if (line != last) { last = line; DiagLog.trace("remote") { line } }
             }
         }
         refreshTrackCount()
@@ -122,25 +88,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Remote control and Wi-Fi import share the camera's single connection: one at a time. */
     fun connectRemote() {
-        if (CameraSession.viaWifi || cameraState.value.let { it is CameraState.Reading && it.viaWifi }) disconnectWifi()
-        remote.connect()
+        if (CameraSession.importing && CameraSession.viaWifi) return remote.refuse(tr(R.string.err_import_busy))
+        viewModelScope.launch { remote.connect(CameraSession.handOver()) }
     }
 
     fun connectWifi() {
-        if (remote.state.value !is RemoteState.Off) remote.disconnect()
-        CameraSession.connectWifi()
+        viewModelScope.launch {
+            remote.stop()
+            CameraSession.connectWifi()
+        }
     }
 
     fun disconnectWifi() = CameraSession.disconnectWifi()
+    /** Stops connecting, or drops the connection there is. */
+    fun disconnect() = CameraSession.disconnect()
 
     suspend fun thumbnail(file: CameraFile): ImageBitmap? = CameraSession.thumbnail(file)
 
     fun setFilter(f: Filter) { _filter.value = f }
 
-    fun visibleFiles(all: List<CameraFile>, filter: Filter, importedKeys: Set<String>): List<CameraFile> {
+    fun visibleFiles(all: List<CameraFile>, filter: Filter, have: ImportedFiles): List<CameraFile> {
         val s = settings.state.value
         return all.filter { f ->
-            val isNew = f.key !in importedKeys
+            val isNew = f !in have
             (s.importRaw || f.kind != MediaKind.RAW) &&
                 (!s.hideImported || isNew) &&
                 when (filter) {
@@ -165,7 +135,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val ready = cameraState.value as? CameraState.Ready ?: return
         if (ready.refreshing != null) return
         val sel = _selection.value
-        CameraSession.startImport(ready.files.filter { it.key in sel })
+        // Files from last time that the camera has not confirmed can't be copied.
+        CameraSession.startImport(ready.files.filter { it.key in sel && !it.cached })
         _selection.value = emptySet()
     }
 
@@ -175,34 +146,56 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setTracking(on: Boolean) {
         settings.update { it.copy(tracking = on) }
-        val app = getApplication<Application>()
-        if (on) LocationService.start(app) else LocationService.stop(app)
+        LocationService.refresh(getApplication())
+    }
+
+    // ---------- Your cameras ----------
+
+    val cameras: StateFlow<CameraList> = CameraStore.state
+
+    /**
+     * The camera being added, while its page is open. It joins the list only when it is saved,
+     * so leaving halfway leaves nothing behind and the camera in use stays in use.
+     */
+    private val _draft = MutableStateFlow<CameraProfile?>(null)
+    val draft: StateFlow<CameraProfile?> = _draft
+    private var draftWatched = false
+
+    /** Applies [change] to the camera that is being set up: the new one, or the active one. */
+    private fun changeCamera(change: (CameraProfile) -> CameraProfile) {
+        val d = _draft.value
+        if (d != null) { _draft.value = change(d); return }
+        val id = CameraStore.active?.id ?: CameraStore.add(CameraProfile(""))
+        CameraStore.update(id, change)
     }
 
     fun pairCamera(camera: FoundCamera) = pairing.pair(camera) { cam ->
-        settings.update { it.copy(bleAddress = cam.address, bleName = cam.name, locationToCamera = true) }
+        val adding = _draft.value != null
+        changeCamera { it.copy(bleAddress = cam.address, bleName = cam.name, locationToCamera = true) }
         // Without "camera on = app active" the route carries the link; otherwise the screen
         // offers to set that up next, while the camera is still on.
-        if (!CameraPresence.supported) setTracking(true)
+        if (!CameraPresence.supported && !adding) setTracking(true)
     }
 
     fun setLocationToCamera(on: Boolean) {
-        settings.update { it.copy(locationToCamera = on) }
+        changeCamera { it.copy(locationToCamera = on) }
+        if (_draft.value != null) return
         val app = getApplication<Application>()
         when {
-            LocationService.active.value -> LocationService.start(app)
-            on && !CameraPresence.isSetUp(app, settings.state.value.bleAddress) -> setTracking(true)
+            LocationService.active.value -> LocationService.refresh(app)
+            on && !CameraPresence.isSetUp(app, CameraStore.active?.bleAddress.orEmpty()) -> setTracking(true)
         }
     }
 
     /** Lets Android start the app when the camera turns on. [launch] shows Android's confirmation. */
-    fun setUpCameraPresence(launch: (android.content.IntentSender) -> Unit, done: (Boolean) -> Unit) {
+    fun setUpCameraPresence(launch: (IntentSender) -> Unit, done: (Boolean) -> Unit) {
         val app = getApplication<Application>()
-        CameraPresence.setUp(app, settings.state.value.bleAddress, launch) { ok ->
+        val address = (_draft.value ?: CameraStore.active)?.bleAddress.orEmpty()
+        CameraPresence.setUp(app, address, launch) { ok ->
             if (ok) {
                 settings.update { it.copy(autoStart = true) }
                 // The camera is on right now (it had to be, to set this up): start the session.
-                LocationService.cameraPresent(app, true)
+                if (_draft.value == null) CameraPresence.turnedOn(app, address) else draftWatched = true
             }
             done(ok)
         }
@@ -210,109 +203,117 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setAutoStart(on: Boolean) {
         settings.update { it.copy(autoStart = on) }
-        if (!on && LocationService.active.value) LocationService.cameraPresent(getApplication(), false)
+        LocationService.refresh(getApplication())
     }
 
     fun forgetCamera() {
-        CameraPresence.remove(getApplication(), settings.state.value.bleAddress)
-        settings.update { it.copy(bleAddress = "", bleName = "", locationToCamera = false) }
+        val camera = _draft.value ?: CameraStore.active ?: return
+        removePresenceIfUnused(camera)
+        changeCamera { it.copy(bleAddress = "", bleName = "", locationToCamera = false) }
         pairing.reset()
-        if (LocationService.active.value) LocationService.start(getApplication())
+        if (_draft.value == null && LocationService.active.value) LocationService.refresh(getApplication())
     }
 
-    // ---------- Your cameras ----------
+    /** Why the active camera cannot be changed right now, or null when it can. */
+    private fun inUse(): String? = if (CameraSession.importing) tr(R.string.err_import_busy) else null
 
-    val cameras = io.github.kylian1999.shutterbridge.data.CameraStore.state(app)
+    private val _notice = MutableStateFlow<String?>(null)
+    /** Something to tell the user once, such as why a tap did nothing. */
+    val notice: StateFlow<String?> = _notice
+    fun noticeShown() { _notice.value = null }
 
     /** Switches to another saved camera: its Bluetooth link and Wi-Fi details take over. */
     fun selectCamera(id: String) {
-        val app = getApplication<Application>()
-        if (io.github.kylian1999.shutterbridge.data.CameraStore.current(app).activeId == id) return
-        if (CameraSession.viaWifi) disconnectWifi()
-        io.github.kylian1999.shutterbridge.data.CameraStore.activate(app, id)
+        if (CameraStore.active?.id == id) return
+        inUse()?.let { _notice.value = it; return }
+        letGo()
+        CameraStore.choose(id)
         afterCameraChange()
     }
 
-    private var addingId: String? = null
-    private var beforeAdding: String? = null
+    /** What is connected belongs to the camera that was active until now. */
+    private fun letGo() {
+        CameraSession.disconnect()
+        if (remote.state.value !is RemoteState.Off) remote.disconnect()
+    }
 
-    /** Starts setting up a new camera: an empty one becomes active, ready to pair and set up Wi-Fi. */
     fun startAddCamera() {
-        if (addingId != null) return
-        val app = getApplication<Application>()
-        if (CameraSession.viaWifi) disconnectWifi()
-        val store = io.github.kylian1999.shutterbridge.data.CameraStore
-        beforeAdding = store.current(app).activeId
-        addingId = store.add(app)
-        afterCameraChange()
+        if (_draft.value != null) return
+        _draft.value = CameraProfile("")
+        draftWatched = false
+        pairing.reset()
     }
 
     /** Saves the new camera with its name and Wi-Fi details (Bluetooth was paired on the way). */
-    fun finishAddCamera(name: String, ssid: String, password: String) {
-        val id = addingId ?: return
-        if (ssid.isNotBlank()) settings.update { it.copy(wifiSsid = ssid.trim(), wifiPassword = password.trim()) }
-        if (name.isNotBlank()) renameCamera(id, name)
-        addingId = null
-        beforeAdding = null
-    }
-
-    /** Leaves the setup: the half-made camera goes and the previous one is active again. */
-    fun cancelAddCamera() {
-        val id = addingId ?: return
-        addingId = null
-        val app = getApplication<Application>()
-        val store = io.github.kylian1999.shutterbridge.data.CameraStore
-        removePresenceIfUnused(id)
-        store.remove(app, id)
-        beforeAdding?.let { store.activate(app, it) }
-        beforeAdding = null
+    fun finishAddCamera(name: String, ssid: String, password: String): Boolean {
+        val camera = _draft.value ?: return true
+        inUse()?.let { _notice.value = it; return false }
+        _draft.value = null
+        letGo()
+        CameraStore.add(camera.copy(name = name.trim(), wifiSsid = ssid.trim(), wifiPassword = password.trim()))
         afterCameraChange()
+        val app = getApplication<Application>()
+        if (draftWatched) CameraPresence.turnedOn(app, camera.bleAddress)
+        else if (camera.locationToCamera && !CameraPresence.supported) setTracking(true)
+        return true
     }
 
-    fun renameCamera(id: String, name: String) =
-        io.github.kylian1999.shutterbridge.data.CameraStore.rename(getApplication(), id, name)
+    fun cancelAddCamera() {
+        val camera = _draft.value ?: return
+        _draft.value = null
+        removePresenceIfUnused(camera)
+        pairing.reset()
+    }
+
+    fun renameCamera(id: String, name: String) = CameraStore.update(id) { it.copy(name = name.trim()) }
+
+    fun setWifi(ssid: String, password: String) = changeCamera { it.copy(wifiSsid = ssid.trim(), wifiPassword = password.trim()) }
+
+    fun shiftClock(minutes: Int) = changeCamera { it.copy(clockOffsetMinutes = it.clockOffsetMinutes + minutes) }
+    fun resetClock() = changeCamera { it.copy(clockOffsetMinutes = 0) }
 
     fun removeCamera(id: String) {
-        val app = getApplication<Application>()
-        val store = io.github.kylian1999.shutterbridge.data.CameraStore
-        removePresenceIfUnused(id)
-        val wasActive = store.current(app).activeId == id
-        if (wasActive && CameraSession.viaWifi) disconnectWifi()
-        store.remove(app, id)
+        inUse()?.let { _notice.value = it; return }
+        val camera = CameraStore.list.byId(id) ?: return
+        val wasActive = CameraStore.active?.id == id
+        if (wasActive) letGo()
+        CameraStore.remove(id)
+        removePresenceIfUnused(camera)
         if (wasActive) afterCameraChange()
     }
 
-    /** Forgets the companion link of camera [id], unless another saved camera is the same body. */
-    private fun removePresenceIfUnused(id: String) {
-        val app = getApplication<Application>()
-        val list = io.github.kylian1999.shutterbridge.data.CameraStore.current(app).cameras
-        val address = list.firstOrNull { it.id == id }?.bleAddress?.takeIf { it.isNotBlank() } ?: return
-        if (list.none { it.id != id && it.bleAddress.equals(address, ignoreCase = true) }) CameraPresence.remove(app, address)
+    /** Forgets the companion link of [camera], unless another saved camera is the same body. */
+    private fun removePresenceIfUnused(camera: CameraProfile) {
+        if (!camera.paired) return
+        val sharing = CameraStore.list.cameras.any { it.id != camera.id && it.bleAddress.equals(camera.bleAddress, ignoreCase = true) }
+        if (!sharing) CameraPresence.remove(getApplication(), camera.bleAddress)
     }
 
     private fun afterCameraChange() {
         val app = getApplication<Application>()
+        _selection.value = emptySet()
         pairing.reset()
         CameraPresence.observeAll(app)
-        if (LocationService.active.value) LocationService.start(app)
+        // The new one may be on already; then its session starts, and otherwise the old one ends.
+        LocationService.refresh(app)
         loadOverview()
     }
 
     fun loadOverview() {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            _overview.value = loadOverview(getApplication(), imported.keys.value.size)
+        viewModelScope.launch(Dispatchers.IO) {
+            _overview.value = loadOverview(getApplication(), imported.files.value.count)
         }
     }
 
     fun loadMap() {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
             val dir = getApplication<Application>().filesDir
-            _mapData.value = MapData(TrackStore.load(dir).fixes, io.github.kylian1999.shutterbridge.data.MediaLog.load(dir))
+            _mapData.value = MapData(TrackStore.load(dir).fixes, MediaLog.load(dir))
         }
     }
 
     fun refreshTrackCount() {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
             _trackPoints.value = TrackStore.load(getApplication<Application>().filesDir).size
         }
     }

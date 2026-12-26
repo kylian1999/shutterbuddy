@@ -1,8 +1,5 @@
 package io.github.kylian1999.shutterbridge.geo
 
-import io.github.kylian1999.shutterbridge.data.Diagnostics
-import io.github.kylian1999.shutterbridge.tr
-import io.github.kylian1999.shutterbridge.R
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
@@ -23,9 +20,18 @@ import android.os.Looper
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
+import io.github.kylian1999.shutterbridge.R
+import io.github.kylian1999.shutterbridge.camera.SonyModels
+import io.github.kylian1999.shutterbridge.data.CameraStore
+import io.github.kylian1999.shutterbridge.data.DiagLog
+import io.github.kylian1999.shutterbridge.data.Diagnostics
+import io.github.kylian1999.shutterbridge.tr
+import io.github.kylian1999.shutterbridge.widget.Widgets
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.ZoneId
 
 /** What the Bluetooth location link is doing, for the screens. */
@@ -54,10 +60,10 @@ data class BleRemote(
  * reconnects by itself whenever the camera turns on.
  */
 @SuppressLint("MissingPermission")
-class CameraLink(private val context: Context, address: String, private val sendLocation: Boolean) : GattSession.Listener {
+class CameraLink(private val context: Context, val address: String, private val sendLocation: Boolean) : GattSession.Listener {
     private val main = Handler(Looper.getMainLooper())
-    private val adapter = context.getSystemService(BluetoothManager::class.java).adapter
-    private val device: BluetoothDevice = adapter.getRemoteDevice(address)
+    private val adapter: BluetoothAdapter? = context.getSystemService(BluetoothManager::class.java)?.adapter
+    private var started = false
     private var session: GattSession? = null
     private var ready = false
     private var connected = false
@@ -67,17 +73,42 @@ class CameraLink(private val context: Context, address: String, private val send
     private var linkOnCamera: Boolean? = null
     private var latest: Fix? = null
 
+    /** With Bluetooth off every connection is gone for good; make a new one when it is back. */
+    private val bluetoothSwitch = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)) {
+                BluetoothAdapter.STATE_ON -> if (session == null) open()
+                BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> {
+                    session?.close()
+                    session = null
+                    disconnected()
+                    set(LinkState.Problem(tr(R.string.err_bt_off)))
+                }
+            }
+        }
+    }
+
     fun start() {
         if (!hasPermission(context)) { set(LinkState.Problem(tr(R.string.err_no_bt_permission))); return }
-        if (!adapter.isEnabled) { set(LinkState.Problem(tr(R.string.err_bt_off))); return }
-        set(LinkState.Waiting)
+        started = true
         current = this
-        session = GattSession(context, device, autoConnect = true, listener = this).also { it.connect() }
+        ContextCompat.registerReceiver(context, bluetoothSwitch, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED)
         main.postDelayed(tick, SEND_INTERVAL_MS)
+        open()
+    }
+
+    private fun open() {
+        val a = adapter
+        if (a == null || !a.isEnabled) { set(LinkState.Problem(tr(R.string.err_bt_off))); return }
+        val device = runCatching { a.getRemoteDevice(address.uppercase()) }.getOrNull() ?: return
+        set(LinkState.Waiting)
+        session = GattSession(context, device, autoConnect = true, listener = this).also { it.connect() }
     }
 
     fun stop() {
         main.removeCallbacks(tick)
+        if (started) runCatching { context.unregisterReceiver(bluetoothSwitch) }
+        started = false
         val s = session
         session = null
         if (s != null && ready) {
@@ -86,11 +117,15 @@ class CameraLink(private val context: Context, address: String, private val send
             s.write(SonyBle.ENABLE, byteArrayOf(0)) { s.close() }
             main.postDelayed({ s.close() }, 1500)
         } else s?.close()
+        disconnected()
+        if (current === this) current = null
+        set(LinkState.Off)
+    }
+
+    private fun disconnected() {
         ready = false
         connected = false
-        if (current === this) current = null
         remote.value = BleRemote()
-        set(LinkState.Off)
     }
 
     /** Half press, full press, release: one photo, like the shutter button on a Sony remote. */
@@ -183,9 +218,9 @@ class CameraLink(private val context: Context, address: String, private val send
     /** Updates the shared state; the widget redraws when the kind of state changes. */
     private fun set(next: LinkState) {
         val changed = next::class != state.value::class
-        if (changed) io.github.kylian1999.shutterbridge.data.DiagLog.trace("link") { "${linkName(state.value)} -> ${linkName(next)}${(next as? LinkState.Problem)?.message?.let { ": $it" } ?: ""}" }
+        if (changed) DiagLog.trace("link") { "${linkName(state.value)} -> ${linkName(next)}${(next as? LinkState.Problem)?.message?.let { ": $it" } ?: ""}" }
         state.value = next
-        if (changed) io.github.kylian1999.shutterbridge.widget.Widgets.update(context)
+        if (changed) Widgets.update(context)
     }
 
     private fun publish() {
@@ -193,7 +228,7 @@ class CameraLink(private val context: Context, address: String, private val send
     }
 
     override fun onReady(session: GattSession) {
-        Diagnostics.record("bluetooth", listOf("Camera: ${device.name ?: "?"}") + session.describe())
+        Diagnostics.record("bluetooth", listOf("Camera: ${session.name ?: "?"}") + session.describe())
         connected = true
         // Only to learn what older cameras report about their Wi-Fi; logged, not used yet.
         session.enableNotify(SonyBle.WIFI_STATUS_OLD)
@@ -241,10 +276,9 @@ class CameraLink(private val context: Context, address: String, private val send
     }
 
     override fun onDisconnected(session: GattSession) {
-        ready = false
-        connected = false
-        remote.value = BleRemote()
-        if (this.session != null) set(LinkState.Waiting)
+        if (session !== this.session) return // one that was given up already
+        disconnected()
+        set(LinkState.Waiting)
     }
 
     override fun onNotify(id: Int, value: ByteArray) {
@@ -286,8 +320,8 @@ class CameraLink(private val context: Context, address: String, private val send
         /** Wi-Fi details from the connected camera, or null (not connected, Wi-Fi off, timeout). */
         suspend fun wifiCredentials(): Pair<String, String>? {
             val link = current ?: return null
-            return kotlinx.coroutines.withTimeoutOrNull(30_000) {
-                kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+            return withTimeoutOrNull(30_000) {
+                suspendCancellableCoroutine { cont ->
                     Handler(Looper.getMainLooper()).post {
                         link.wifiCredentials { if (cont.isActive) cont.resumeWith(Result.success(it)) }
                     }
@@ -341,7 +375,7 @@ class CameraPairing(private val context: Context) {
             val name = result.scanRecord?.deviceName ?: result.device.name ?: tr(R.string.sony_camera)
             val advert = SonyBle.parseAdvert(data)
             // Sony headphones and speakers advertise too; keep cameras only.
-            if (advert == null && !SonyBle.looksLikeCamera(name)) return
+            if (advert == null && !SonyModels.looksLikeCamera(name)) return
             found[result.device.address] = FoundCamera(name, result.device.address, advert?.pairingMode == true)
             if (_state.value is State.Searching) _state.value = State.Searching(found.values.toList())
         }
@@ -436,25 +470,25 @@ class CameraPairing(private val context: Context) {
 
 
 /**
- * Takes the camera's Wi-Fi name and password over Bluetooth, if the camera is connected and
- * gives them, and remembers them. Returns true when they were updated.
+ * Takes the Wi-Fi name and password of the saved camera [cameraId] over Bluetooth, if that
+ * camera is connected and gives them, and remembers them. Returns true when it did.
  */
-suspend fun updateWifiFromCamera(settings: io.github.kylian1999.shutterbridge.data.Settings): Boolean {
-    if (CameraLink.current == null) return false
-    // The link may still be connecting (camera just switched on): give it a moment.
-    kotlinx.coroutines.withTimeoutOrNull(8_000) {
+suspend fun updateWifiFromCamera(cameraId: String): Boolean {
+    val camera = CameraStore.list.byId(cameraId) ?: return false
+    fun link() = CameraLink.current?.takeIf { it.address.equals(camera.bleAddress, ignoreCase = true) }
+    if (link() == null) return false
+    // Without details the link may still be connecting (camera just switched on): give it a moment.
+    withTimeoutOrNull(if (camera.hasWifi) 2_000 else 8_000) {
         CameraLink.state.first { it is LinkState.Connected || it is LinkState.Off || it is LinkState.Problem }
     }
     if (CameraLink.state.value !is LinkState.Connected) return false
     // Older cameras (like the ZV-E10) can't switch Wi-Fi on over Bluetooth and, in practice,
     // give no details then: with details already saved, don't make the user wait for them.
-    val s = settings.state.value
-    if (CameraLink.current?.canSwitchWifiOn != true && s.wifiSsid.isNotBlank() && s.wifiPassword.isNotBlank()) return false
+    if (link()?.canSwitchWifiOn != true && camera.hasWifi) return false
     val (ssid, password) = CameraLink.wifiCredentials() ?: return false
-    settings.update { it.copy(wifiSsid = ssid, wifiPassword = password) }
+    CameraStore.update(cameraId) { it.copy(wifiSsid = ssid, wifiPassword = password) }
     return true
 }
-
 
 /** State names for the diagnostics log (class names are shortened in release builds). */
 internal fun linkName(s: LinkState): String = when (s) {

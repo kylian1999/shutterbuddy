@@ -35,7 +35,6 @@
     <string name="err_db">The camera lists %1$d files but can\'t describe them. Repair the image database on the camera: Menu → Setup → Recording Media → Recover Image DB.</string>
     <string name="err_handshake" formatted="false">Handshake with the camera failed</string>
     <string name="err_mass_storage" formatted="false">The camera is set to Mass Storage. Set it to MTP: MENU → Network → USB Connection → MTP (or Setup → USB Connection), and plug the cable in again.</string>
-    <string name="err_need_wifi_name" formatted="false">First enter the camera\'s network name under Import → Wi-Fi.</string>
     <string name="err_no_bt_permission" formatted="false">No permission for Bluetooth</string>
     <string name="err_no_event_channel" formatted="false">The camera opens no event connection</string>
     <string name="err_no_location_service" formatted="false">The camera offers no location function. Turn on Location Information Link on the camera.</string>
@@ -69,12 +68,8 @@
     <string name="greet_night" formatted="false">Good night</string>
     <string name="higher" formatted="false">Higher</string>
     <string name="home_connect_to_start" formatted="false">Connect your camera to get started</string>
-    <string name="home_connected_to">Connected to %1$s</string>
-    <string name="home_live" formatted="false">Live</string>
-    <string name="home_live_view" formatted="false">Live view</string>
     <string name="home_new">%1$d new</string>
     <string name="home_no_route_today" formatted="false">No route today yet</string>
-    <string name="home_not_paired" formatted="false">Not paired yet · tap to pair</string>
     <string name="home_now_live" formatted="false">Live now over Wi-Fi</string>
     <string name="home_now_via">Connected now via %1$s</string>
     <string name="home_places">%1$d places</string>
@@ -83,7 +78,6 @@
     <string name="home_today_route">Today %1$s · %2$d points</string>
     <string name="home_total">%1$d in total</string>
     <string name="home_usb_or_wifi" formatted="false">USB or Wi-Fi</string>
-    <string name="home_wait_camera_on" formatted="false">Waiting for the camera to switch on</string>
     <string name="home_your_camera" formatted="false">Your camera</string>
     <string name="hour_minus" formatted="false">−1 h</string>
     <string name="hour_plus" formatted="false">+1 h</string>
@@ -99,11 +93,8 @@
     </plurals>
     <string name="import_done" formatted="false">Done</string>
     <string name="import_failed">Failed (%1$d):</string>
-    <string name="import_keep_connected" formatted="false">Keep the camera connected. The screen stays on while importing.</string>
     <string name="import_left">" · %1$s left"</string>
     <string name="import_more">…and %1$d more</string>
-    <string name="import_progress_file">%1$d of %2$d · %3$s</string>
-    <string name="import_running" formatted="false">Importing…</string>
     <string name="import_speed">" · %1$s/s"</string>
     <string name="import_stopped" formatted="false">Stopped</string>
     <string name="import_title" formatted="false">Import</string>
@@ -198,8 +189,6 @@
     <string name="selected" formatted="false">Selected</string>
     <string name="selection_clear" formatted="false">Clear selection</string>
     <string name="settings_about" formatted="false">About</string>
-    <string name="settings_about_text">ShutterBuddy %1$s · import over USB and Wi-Fi, remote control with live view, location over Bluetooth</string>
-    <string name="settings_clock" formatted="false">Camera clock correction</string>
     <string name="settings_clock_reset" formatted="false">Back to 0</string>
     <string name="settings_clock_sub" formatted="false">If the camera runs slow, add minutes. If it runs fast, subtract them. You don\'t need to correct the time zone: it follows your location on the route, and without a route your phone\'s time zone is used.</string>
     <string name="settings_geotag" formatted="false">Write location into files</string>
@@ -217,7 +206,6 @@
     <string name="settings_reset_text" formatted="false">Files on your phone stay. The app only forgets what it already transferred.</string>
     <string name="settings_reset_title" formatted="false">Clear import history?</string>
     <string name="settings_title" formatted="false">Settings</string>
-    <string name="shots_left">%1$d shots left</string>
     <string name="sony_camera" formatted="false">Sony camera</string>
     <string name="state_off" formatted="false">Off</string>
     <string name="tab_home" formatted="false">Overview</string>
@@ -275,10 +263,7 @@
     <string name="yesterday" formatted="false">Yesterday</string>
     <string name="err_wifi_protocol_unsupported">This camera doesn\'t offer the Wi-Fi protocol ShutterBuddy uses (yet). Please share a camera report from Settings so support can be added.</string>
     <string name="settings_compat">Camera support</string>
-    <string name="settings_report">Share camera report</string>
-    <string name="settings_report_sub">What your camera supports, for adding support for more cameras. No serial numbers, addresses or passwords.</string>
     <string name="settings_report_empty">Connect a camera first (USB, Wi-Fi or Bluetooth).</string>
-    <string name="action_share">Share</string>
     <string name="notif_location_blocked">Location needs \"Allow all the time\" when the camera starts the app</string>
     <string name="notif_remote_ready">Bluetooth remote ready</string>
     <string name="notif_camera_on">Connected to your camera</string>
@@ -321,7 +306,6 @@
     <string name="cameras_switch">Switch camera</string>
     <string name="cameras_manage">Manage cameras</string>
     <string name="action_save">Save</string>
-    <string name="action_open">Open</string>
 
     <!-- Connection lamp -->
     <string name="lamp_connected">Connected</string>
@@ -401,7 +385,6 @@
     <string name="qr_not_wifi">That QR code has no Wi-Fi details. Use the one on the camera’s Send to Smartphone screen.</string>
     <string name="qr_denied">To scan the code the app needs the phone’s camera.</string>
     <string name="qr_allow">Allow camera</string>
-    <string name="qr_scanned">Read from the QR code: %1$s</string>
     <string name="diag_title">Extended diagnostics</string>
     <string name="diag_sub">Records every camera request, Bluetooth message and status change, to read back or share when something goes wrong. Without passwords, locations or network names. Turn it off when you’re done.</string>
     <string name="diag_size">Recorded: %1$s</string>
@@ -514,4 +497,36 @@
     <string name="remote_notif_movie_sent">Movie button pressed at %1$s</string>
     <string name="err_vpn_blocks">Your VPN blocks the connection to the camera. Turn the VPN off while you use the camera, or exclude ShutterBuddy in your VPN app (often called split tunneling or excluded apps). The Android setting is under Settings → Network &amp; internet → VPN: \"Block connections without VPN\".</string>
     <string name="err_network_blocked">Android doesn\'t let ShutterBuddy use the camera\'s Wi-Fi network. This usually comes from a VPN with \"Block connections without VPN\" on, or from a work profile or device policy. Turn that off and try again.</string>
+    <string name="area_center">Center</string>
+    <string name="area_spot">Spot %1$s</string>
+    <string name="area_wide">Wide</string>
+    <string name="area_zone">Zone</string>
+    <string name="drive_single">Single</string>
+    <string name="drive_continuous">Cont. %1$s</string>
+    <string name="drive_timer">Timer %1$d s</string>
+    <string name="metering_multi">Multi</string>
+    <string name="metering_average">Average</string>
+    <string name="metering_highlight">Highlight</string>
+    <string name="prop_drive">Drive</string>
+    <string name="prop_focus_area">Focus area</string>
+    <string name="prop_metering">Metering</string>
+    <string name="err_camera_silent">The camera stopped answering. Turn it off and on again if it stays this way.</string>
+    <string name="err_card_reading_stopped">The camera stopped halfway through its list of files. It may have turned itself off to save power.</string>
+    <string name="err_import_busy">An import is running. Wait until it is done, or stop it first.</string>
+    <string name="err_phone_full">There is not enough free space on your phone.</string>
+    <string name="remote_reconnecting">Connection dropped, connecting again…</string>
+    <string name="settings_clock_of">Clock correction for %1$s</string>
+    <string name="day_unknown">Unknown date</string>
+    <plurals name="import_not_tried">
+        <item quantity="one">%1$d file not copied yet</item>
+        <item quantity="other">%1$d files not copied yet</item>
+    </plurals>
+    <plurals name="card_unread">
+        <item quantity="one">The camera could not describe %1$d file. Files from last time that it did not confirm are dimmed. Refresh to try again.</item>
+        <item quantity="other">The camera could not describe %1$d files. Files from last time that it did not confirm are dimmed. Refresh to try again.</item>
+    </plurals>
+    <plurals name="card_unnamed">
+        <item quantity="one">The camera gave no name for %1$d file. It got one from its date; select it yourself to import it.</item>
+        <item quantity="other">The camera gave no name for %1$d files. They got one from their date; select them yourself to import them.</item>
+    </plurals>
 </resources>

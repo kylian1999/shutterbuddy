@@ -1,19 +1,24 @@
 package io.github.kylian1999.shutterbridge.transfer
 
-import io.github.kylian1999.shutterbridge.tr
-import io.github.kylian1999.shutterbridge.R
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.system.ErrnoException
 import android.system.Os
+import android.system.OsConstants
+import android.util.Log
 import androidx.exifinterface.media.ExifInterface
+import io.github.kylian1999.shutterbridge.R
+import io.github.kylian1999.shutterbridge.camera.CameraClock
 import io.github.kylian1999.shutterbridge.camera.CameraFile
-import io.github.kylian1999.shutterbridge.camera.MediaKind
+import io.github.kylian1999.shutterbridge.camera.CameraRefusedException
 import io.github.kylian1999.shutterbridge.camera.FileSource
+import io.github.kylian1999.shutterbridge.camera.MediaKind
 import io.github.kylian1999.shutterbridge.data.AppSettings
-import io.github.kylian1999.shutterbridge.data.ImportedStore
 import io.github.kylian1999.shutterbridge.data.MediaLog
 import io.github.kylian1999.shutterbridge.data.PlacedMedia
 import io.github.kylian1999.shutterbridge.geo.CaptureTime
@@ -22,11 +27,12 @@ import io.github.kylian1999.shutterbridge.geo.Mp4Location
 import io.github.kylian1999.shutterbridge.geo.RandomAccess
 import io.github.kylian1999.shutterbridge.geo.Track
 import io.github.kylian1999.shutterbridge.geo.XmpSidecar
+import io.github.kylian1999.shutterbridge.tr
 import java.io.FileDescriptor
 import java.io.IOException
-import java.time.Instant
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.time.LocalDateTime
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -43,15 +49,52 @@ data class ImportProgress(
 data class ImportResult(
     val imported: Int,
     val withLocation: Int,
+    /** Files that did not make it, each with the reason. */
     val failed: List<String>,
     val cancelled: Boolean,
     val photoFolder: String = "",
     val rawFolder: String = "",
+    /** Why the import ended before the last file (connection lost, phone full); null if it did not. */
+    val stoppedBecause: String? = null,
+    /** Files that were not tried any more. */
+    val notTried: Int = 0,
+)
+
+/** What an import needs to know besides the files. */
+class ImportJob(
+    val files: List<CameraFile>,
+    /** The camera's model, for the folder names. */
+    val model: String,
+    val settings: AppSettings,
+    /** Minutes to add to this camera's clock. */
+    val clockOffsetMinutes: Int = 0,
+    val track: Track? = null,
 )
 
 /** The camera an import reads from, replaced when the connection is made again. */
 private class Source(var camera: FileSource, val reconnect: (() -> FileSource?)?) {
     var reconnected = false
+}
+
+/** The phone is full: no other file will fit either. */
+private class PhoneFullException : IOException(tr(R.string.err_phone_full))
+
+/**
+ * Speed over the last seconds rather than since the start: after a pause or a reconnect the
+ * time that is left is right again soon.
+ */
+internal class SpeedMeter(private val windowMs: Long = 12_000) {
+    private val points = ArrayDeque<Pair<Long, Long>>()
+
+    /** [bytes] in total have arrived at [timeMs]. Returns bytes per second, 0 when unknown yet. */
+    fun update(timeMs: Long, bytes: Long): Double {
+        // Going back happens when a file starts over: what was measured does not count then.
+        if (points.isNotEmpty() && bytes < points.last().second) points.clear()
+        if (points.isEmpty() || timeMs - points.last().first >= 250) points.addLast(timeMs to bytes)
+        while (points.size > 2 && timeMs - points[1].first >= windowMs) points.removeFirst()
+        val (t, b) = points.first()
+        return if (timeMs - t < 500) 0.0 else (bytes - b) * 1000.0 / (timeMs - t)
+    }
 }
 
 class Importer(context: Context) {
@@ -60,69 +103,81 @@ class Importer(context: Context) {
     private var photoFolder = photoFolder("")
     private var rawFolder = rawFolder("")
 
-    /** Imports [files] one by one. Blocking: run it on the camera's thread. */
+    /** Imports the files of [job] one by one. Blocking: run it off the main thread. */
     fun importAll(
         camera: FileSource,
-        files: List<CameraFile>,
-        settings: AppSettings,
-        track: Track?,
-        imported: ImportedStore,
+        job: ImportJob,
         cancelled: AtomicBoolean,
-        /** Connects again after the connection dropped (Wi-Fi); null when that is not possible. */
+        /** Connects again after the connection dropped; null when that is not possible. */
         reconnect: (() -> FileSource?)? = null,
+        onImported: (CameraFile) -> Unit,
         onProgress: (ImportProgress) -> Unit,
     ): ImportResult {
         val source = Source(camera, reconnect)
-        val model = (camera as? io.github.kylian1999.shutterbridge.camera.CameraSource)?.model ?: ""
-        photoFolder = photoFolder(model)
-        rawFolder = rawFolder(model)
+        val files = job.files
+        photoFolder = photoFolder(job.model)
+        rawFolder = rawFolder(job.model)
         val totalBytes = files.sumOf { it.size }.coerceAtLeast(1)
-        val start = SystemClock.elapsedRealtime()
+        val speed = SpeedMeter()
         var finishedBytes = 0L
+        var lastReport = 0L
         var count = 0
         var withLocation = 0
         var wasCancelled = false
+        var stoppedBecause: String? = null
+        var notTried = 0
         val failed = ArrayList<String>()
         var failedInARow = 0
 
         for ((i, file) in files.withIndex()) {
             if (cancelled.get()) { wasCancelled = true; break }
+            fun report(bytes: Long, always: Boolean = false) {
+                val now = SystemClock.elapsedRealtime()
+                val done = finishedBytes + bytes
+                val rate = speed.update(now, done)
+                if (!always && now - lastReport < REPORT_EVERY_MS) return
+                lastReport = now
+                onProgress(ImportProgress(i, files.size, file.name, done, totalBytes, rate))
+            }
+            report(0, always = true)
             try {
-                val located = importOne(source, file, settings, track, cancelled) { bytes ->
-                    val done = finishedBytes + bytes
-                    val seconds = (SystemClock.elapsedRealtime() - start) / 1000.0
-                    onProgress(
-                        ImportProgress(i, files.size, file.name, done, totalBytes,
-                            if (seconds > 0.5) done / seconds else 0.0)
-                    )
-                }
-                imported.add(file.key)
+                if (importOne(source, file, job, cancelled) { report(it) }) withLocation++
+                onImported(file)
                 failedInARow = 0
                 count++
-                if (located) withLocation++
             } catch (e: CancellationException) {
                 wasCancelled = true
                 break
             } catch (e: Exception) {
                 if (cancelled.get()) { wasCancelled = true; break }
+                Log.w(TAG, "Import of ${file.name} failed", e)
                 failed += "${file.name}: ${e.message ?: e.javaClass.simpleName}"
-                // Two in a row: the connection is gone; trying every other file would only hang.
-                if (++failedInARow >= 2 || e is java.net.SocketException) {
-                    files.drop(i + 1).forEach { failed += "${it.name}: ${tr(R.string.err_connection_lost)}" }
+                // One file the camera refuses says nothing about the next. A lost connection or a
+                // full phone does: trying every other file would only take long and fail as well.
+                failedInARow++
+                stoppedBecause = when {
+                    e is PhoneFullException -> e.message
+                    !source.camera.alive || e is SocketException -> tr(R.string.err_connection_lost)
+                    failedInARow >= MAX_FAILED_IN_A_ROW -> e.message ?: tr(R.string.err_connection_lost)
+                    else -> null
+                }
+                if (stoppedBecause != null) {
+                    notTried = files.size - i - 1
                     break
                 }
             }
             finishedBytes += file.size
         }
-        return ImportResult(count, withLocation, failed, wasCancelled, photoFolder, rawFolder)
+        return ImportResult(count, withLocation, failed, wasCancelled, photoFolder, rawFolder, stoppedBecause, notTried)
     }
 
     /**
      * Downloads [file]; when the connection drops, connects again and carries on from the last
      * byte that arrived instead of failing the rest of the import.
      */
-    private fun download(source: Source, file: CameraFile, fd: android.os.ParcelFileDescriptor, cancelled: AtomicBoolean, onBytes: (Long) -> Unit) {
-        var target = if (source.reconnected) source.camera.relocate(file) ?: throw IOException(tr(R.string.err_file_gone, file.name)) else file
+    private fun download(source: Source, file: CameraFile, fd: ParcelFileDescriptor, cancelled: AtomicBoolean, onBytes: (Long) -> Unit) {
+        fun find() = source.camera.relocate(file) ?: throw CameraRefusedException(tr(R.string.err_file_gone, file.name))
+        var target: CameraFile? = file.takeIf { !source.reconnected }
         var got = 0L
         // Tries since the last real progress: a long video may drop many times and still get
         // there, as long as each new connection brings in data.
@@ -130,47 +185,56 @@ class Importer(context: Context) {
         var gotAtLastTry = 0L
         while (true) {
             try {
-                source.camera.download(target, fd, cancelled, { b -> got = b; onBytes(b) }, got)
+                val from = target ?: find().also { target = it }
+                source.camera.download(from, fd, cancelled, got) { b -> got = b; onBytes(b) }
                 return
+            } catch (e: CameraRefusedException) {
+                throw e
             } catch (e: IOException) {
-                val reconnect = source.reconnect
-                val lost = e is java.net.SocketException || e is java.net.SocketTimeoutException ||
-                    (source.camera as? io.github.kylian1999.shutterbridge.camera.CameraSource)?.alive == false
+                if (isFull(e)) throw PhoneFullException()
+                val lost = !source.camera.alive || e is SocketException || e is SocketTimeoutException
                 if (got - gotAtLastTry >= PROGRESS_RESETS_TRIES) tries = 0
                 gotAtLastTry = got
-                if (cancelled.get() || reconnect == null || !lost || ++tries > MAX_TRIES_WITHOUT_PROGRESS) throw e
-                android.util.Log.w("ShutterBuddy", "Connection lost during ${file.name} at $got bytes (${e.message}); connecting again")
-                source.camera = reconnect() ?: throw e
+                if (cancelled.get() || source.reconnect == null || !lost || ++tries > MAX_TRIES_WITHOUT_PROGRESS) throw e
+                Log.w(TAG, "Connection lost during ${file.name} at $got bytes (${e.message}); connecting again")
+                source.camera = source.reconnect.invoke() ?: throw e
                 source.reconnected = true
-                target = source.camera.relocate(file) ?: throw IOException(tr(R.string.err_file_gone, file.name))
+                target = null
             }
         }
+    }
+
+    private fun isFull(e: Throwable) = generateSequence(e) { it.cause }.take(5).any { it is ErrnoException && it.errno == OsConstants.ENOSPC }
+
+    /** Room for [bytes] more, with some left over so the phone itself keeps working. */
+    private fun checkRoom(bytes: Long) {
+        val free = runCatching { Environment.getExternalStorageDirectory().usableSpace }.getOrDefault(0L)
+        if (free > 0 && free < bytes + KEEP_FREE) throw PhoneFullException()
     }
 
     /** Returns true if a location was written. */
     private fun importOne(
         source: Source,
         file: CameraFile,
-        settings: AppSettings,
-        track: Track?,
+        job: ImportJob,
         cancelled: AtomicBoolean,
         onBytes: (Long) -> Unit,
     ): Boolean {
+        checkRoom(file.size)
         val (uri, folder) = createPending(file)
         var success = false
         try {
             resolver.openFileDescriptor(uri, "rw")!!.use { fd -> download(source, file, fd, cancelled, onBytes) }
 
-            val local = cameraClock(uri, file).plusMinutes(settings.clockOffsetMinutes.toLong())
-            val taken = CaptureTime.resolve(local, track)
-            val takenAt = taken.epochMillis
-            writeTime(uri, file, taken)
+            // Null when neither the file nor the camera says when it was made.
+            val taken = cameraClock(uri, file)?.let { CaptureTime.resolve(it.plusMinutes(job.clockOffsetMinutes.toLong()), job.track) }
+            if (taken != null) writeTime(uri, file, taken)
             var located = false
             // With the Bluetooth location link the camera already wrote GPS into photos; keep it.
             var place: Pair<Double, Double>? = cameraGps(uri, file)
             if (place != null) located = true
-            else if (settings.geotag && track != null) {
-                val fix = track.locate(takenAt, settings.maxGapMinutes * 60_000L)
+            else if (job.settings.geotag && job.track != null && taken != null) {
+                val fix = job.track.locate(taken.epochMillis, job.settings.maxGapMinutes * 60_000L)
                 if (fix != null) {
                     located = writeLocation(uri, file, fix, folder)
                     if (located) place = fix.lat to fix.lon
@@ -178,13 +242,13 @@ class Importer(context: Context) {
             }
             place?.let { (lat, lon) ->
                 runCatching {
-                    MediaLog.add(filesDir, PlacedMedia(takenAt, lat, lon, file.kind == MediaKind.VIDEO, uri.toString(), file.name))
+                    MediaLog.add(filesDir, PlacedMedia(taken?.epochMillis ?: System.currentTimeMillis(), lat, lon, file.kind == MediaKind.VIDEO, uri.toString(), file.name))
                 }
             }
 
             resolver.update(uri, ContentValues().apply {
                 put(MediaStore.MediaColumns.IS_PENDING, 0)
-                put(MediaStore.MediaColumns.DATE_TAKEN, takenAt)
+                if (taken != null) put(MediaStore.MediaColumns.DATE_TAKEN, taken.epochMillis)
             }, null, null)
             success = true
             return located
@@ -201,20 +265,24 @@ class Importer(context: Context) {
         val files = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         return when (file.kind) {
             MediaKind.PHOTO -> listOf(
-                Target(images, photoFolder, if (file.extension.startsWith("H")) "image/heif" else "image/jpeg")
+                Target(images, photoFolder, when (file.extension) {
+                    "HEIC" -> "image/heic"
+                    "HIF", "HEIF" -> "image/heif"
+                    else -> "image/jpeg"
+                })
             )
             MediaKind.VIDEO -> listOf(
                 Target(videos, photoFolder, when (file.extension) {
                     "MOV" -> "video/quicktime"
-                    "MTS" -> "video/mp2t"
+                    "MTS", "M2TS" -> "video/mp2t"
                     else -> "video/mp4"
                 })
             )
             // RAW files sit in Documents so their .xmp sidecars can sit right next to them.
             MediaKind.RAW -> listOf(
-                Target(files, rawFolder, "image/x-sony-arw"),
+                Target(files, rawFolder, rawMime(file.extension)),
                 Target(files, rawFolder, "application/octet-stream"),
-                Target(images, photoFolder, "image/x-sony-arw"),
+                Target(images, photoFolder, rawMime(file.extension)),
             )
         }
     }
@@ -239,11 +307,10 @@ class Importer(context: Context) {
 
     /**
      * The time the camera's clock showed when the picture was taken: EXIF for photos, the
-     * camera's own date for videos (Android reads MTP dates in the phone's time zone, so
-     * reading it back in that zone gives the camera's clock again).
+     * date of the file on the card for videos.
      */
-    private fun cameraClock(uri: Uri, file: CameraFile): LocalDateTime {
-        val fromCamera = LocalDateTime.ofInstant(Instant.ofEpochMilli(file.captureTime), ZoneId.systemDefault())
+    private fun cameraClock(uri: Uri, file: CameraFile): LocalDateTime? {
+        val fromCamera = file.cameraTime.takeIf { it > 0 }?.let(CameraClock::toLocal)
         if (file.kind == MediaKind.VIDEO) return fromCamera
         return runCatching {
             resolver.openFileDescriptor(uri, "r")!!.use { pfd ->
@@ -337,7 +404,25 @@ class Importer(context: Context) {
         /** A new connection that brought in this much counts as progress: the tries start over. */
         private const val PROGRESS_RESETS_TRIES = 4L * 1024 * 1024
         private const val MAX_TRIES_WITHOUT_PROGRESS = 4
+        private const val MAX_FAILED_IN_A_ROW = 5
+        private const val REPORT_EVERY_MS = 200L
+        private const val KEEP_FREE = 200L * 1024 * 1024
+        private const val TAG = "ShutterBuddy"
         private val EXIF_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss")
+
+        private fun rawMime(extension: String) = when (extension) {
+            "ARW" -> "image/x-sony-arw"
+            "DNG" -> "image/x-adobe-dng"
+            "CR2" -> "image/x-canon-cr2"
+            "NEF" -> "image/x-nikon-nef"
+            "NRW" -> "image/x-nikon-nrw"
+            "RAF" -> "image/x-fuji-raf"
+            "ORF" -> "image/x-olympus-orf"
+            "RW2" -> "image/x-panasonic-rw2"
+            "PEF" -> "image/x-pentax-pef"
+            else -> "application/octet-stream"
+        }
+
         /** A folder name from the camera's model, e.g. "ZV-E10" or "ILCE-7M3". */
         fun folderName(model: String): String =
             model.replace(Regex("[^A-Za-z0-9 ._-]"), "").trim().ifBlank { "Camera" }

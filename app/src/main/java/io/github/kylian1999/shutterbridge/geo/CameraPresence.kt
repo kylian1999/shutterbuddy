@@ -9,10 +9,14 @@ import android.companion.CompanionDeviceService
 import android.content.Context
 import android.content.IntentSender
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.annotation.RequiresApi
+import io.github.kylian1999.shutterbridge.data.CameraProfile
 import io.github.kylian1999.shutterbridge.data.CameraStore
-import io.github.kylian1999.shutterbridge.data.Settings
+import io.github.kylian1999.shutterbridge.ui.CameraSession
+import io.github.kylian1999.shutterbridge.ui.RemoteController
 
 /**
  * "Camera on = app active": the paired camera becomes a companion device, and Android tells the
@@ -41,7 +45,7 @@ object CameraPresence {
         val all = manager(context)?.myAssociations ?: return null
         return all.firstOrNull { addressOf(it).equals(address, ignoreCase = true) }
             // Without any address: the camera's name is the best clue left.
-            ?: all.firstOrNull { addressOf(it) == null && CameraStore.byAddress(context, address)?.bleName?.let { n -> n == it.displayName?.toString() } == true }
+            ?: all.firstOrNull { addressOf(it) == null && CameraStore.list.byAddress(address)?.bleName?.let { n -> n == it.displayName?.toString() } == true }
     }
 
     /** True when Android already watches this camera for the app. */
@@ -78,10 +82,10 @@ object CameraPresence {
     fun observeAll(context: Context) {
         if (supported) runCatching {
             val all = manager(context)?.myAssociations.orEmpty()
-            val saved = CameraStore.current(context).cameras.map { it.bleAddress.takeLast(5) to it.bleName }
+            val saved = CameraStore.list.cameras.map { it.bleAddress.takeLast(5) to it.bleName }
             Log.i(TAG, "Associations: " + all.joinToString { "#${it.id} ${it.displayName} address …${addressOf(it)?.takeLast(5)}" } + "; saved cameras: $saved")
         }
-        CameraStore.current(context).cameras.map { it.bleAddress }.filter { it.isNotBlank() }.forEach { observe(context, it) }
+        CameraStore.list.cameras.filter { it.paired }.forEach { observe(context, it.bleAddress) }
     }
 
     /** Starts (or restarts, e.g. after an update) watching the camera. */
@@ -117,58 +121,80 @@ object CameraPresence {
         }
     }
 
-    private val main = android.os.Handler(android.os.Looper.getMainLooper())
-    private var pendingOff: Runnable? = null
+    private val main = Handler(Looper.getMainLooper())
+    /** The addresses of the cameras that are on now, as far as Android has told. */
+    private val on = HashSet<String>()
+    private val pendingOff = HashMap<String, Runnable>()
+
+    /** Whether the camera with this address is on, as Android's companion device service last said. */
+    fun isOn(address: String): Boolean = synchronized(on) { address.uppercase() in on }
+
+    private fun mark(address: String, isOn: Boolean) = synchronized(on) { if (isOn) on += address.uppercase() else on -= address.uppercase() }
+
+    /** The user closed the app or stopped the session: wait until a camera turns on again. */
+    fun forgetAll() {
+        synchronized(on) { on.clear() }
+        main.post { pendingOff.values.forEach { main.removeCallbacks(it) }; pendingOff.clear() }
+    }
+
+    /** The camera is surely on: it was just set up, or Android says so. */
+    fun turnedOn(context: Context, address: String) {
+        if (address.isBlank()) return
+        pendingOff.remove(address.uppercase())?.let { main.removeCallbacks(it) }
+        mark(address, true)
+        LocationService.refresh(context)
+    }
 
     /**
-     * Called by [CameraPresenceService]; starts or stops the camera session. Android reports the
-     * camera as gone now and then while it is connected (it stops advertising then), and often
-     * twice: so "off" only counts once the Bluetooth link has really been down for a while.
+     * Called by [CameraPresenceService]. Android reports the camera as gone now and then while
+     * it is connected (it stops advertising then), and often twice: so "off" only counts once
+     * the Bluetooth link has really been down for a while.
      */
     internal fun onPresence(context: Context, address: String?, present: Boolean) {
         val app = context.applicationContext
-        var s = Settings(app).state.value
-        if (address != null && !address.equals(s.bleAddress, ignoreCase = true)) {
-            // Another of your cameras: when it turns on, it becomes the active camera.
-            val other = CameraStore.byAddress(app, address) ?: return
-            if (!present) return
-            // You are setting up a new camera: keep it, do not jump back to one you already have.
-            if (s.bleAddress.isBlank()) {
-                Log.i(TAG, "Presence: another saved camera turned on; staying on the camera being set up")
-                return
-            }
-            Log.i(TAG, "Presence: another saved camera turned on, switching to it")
-            CameraStore.activate(app, other.id)
-            s = Settings(app).state.value
-            pendingOff?.let { main.removeCallbacks(it) }
-            pendingOff = null
-            // Also when the session already runs for the previous camera: it reconnects to this one.
-            if (s.autoStart) LocationService.cameraPresent(app, true)
-            return
-        }
-        Log.i(TAG, "Presence: camera ${if (present) "seen" else "gone"}")
+        val active = CameraStore.active
+        val camera = (if (address == null) active else CameraStore.list.byAddress(address))?.takeIf { it.paired } ?: return
+        Log.i(TAG, "Presence: ${if (camera.id == active?.id) "camera" else "another saved camera"} ${if (present) "seen" else "gone"}")
         if (present) {
-            pendingOff?.let { main.removeCallbacks(it) }
-            pendingOff = null
-            if (s.autoStart && !LocationService.cameraOn) LocationService.cameraPresent(app, true)
+            if (camera.id != active?.id) {
+                val reason = reasonToStay(active)
+                if (reason == null) {
+                    Log.i(TAG, "Switching to the camera that turned on")
+                    CameraStore.activate(camera.id)
+                } else Log.i(TAG, "Staying with the active camera: $reason")
+            }
+            turnedOn(app, camera.bleAddress)
             return
         }
-        if (pendingOff != null) return
+        val key = camera.bleAddress.uppercase()
+        if (key in pendingOff) return
         val check = object : Runnable {
             override fun run() {
-                if (CameraLink.state.value is LinkState.Connected) {
+                if (CameraLink.state.value is LinkState.Connected && CameraLink.current?.address.equals(key, ignoreCase = true)) {
                     main.postDelayed(this, OFF_GRACE_MS) // still connected: the camera is on
                     return
                 }
-                pendingOff = null
+                pendingOff.remove(key)
                 Log.i(TAG, "Camera turned off")
-                LocationService.cameraPresent(app, false)
+                mark(key, false)
+                LocationService.refresh(app)
             }
         }
-        pendingOff = check
+        pendingOff[key] = check
         main.postDelayed(check, OFF_GRACE_MS)
     }
 
+    /** When another of your cameras turns on it becomes the active one, unless this one is in use. */
+    private fun reasonToStay(active: CameraProfile?): String? = when {
+        active == null -> null
+        CameraSession.busy -> "it is connected"
+        RemoteController.anyActive -> "it is under remote control"
+        CameraLink.state.value is LinkState.Connected -> "it is connected over Bluetooth"
+        System.currentTimeMillis() - CameraStore.chosenAt < CHOICE_HOLDS_MS -> "it was just picked by hand"
+        else -> null
+    }
+
+    private const val CHOICE_HOLDS_MS = 10 * 60_000L
     private const val OFF_GRACE_MS = 45_000L
 }
 

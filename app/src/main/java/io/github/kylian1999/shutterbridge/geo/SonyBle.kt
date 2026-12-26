@@ -119,8 +119,5 @@ object SonyBle {
         return Advert(pairingMode, locationLink)
     }
 
-    fun looksLikeCamera(name: String): Boolean =
-        listOf("ZV-", "ILCE", "ILME", "DSC-", "ZV").any { name.uppercase().startsWith(it) }
-
     class Advert(val pairingMode: Boolean, val locationLinkOn: Boolean?)
 }

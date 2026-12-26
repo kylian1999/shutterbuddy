@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import io.github.kylian1999.shutterbridge.data.DiagLog
 import java.util.ArrayDeque
 
 /**
@@ -36,13 +37,23 @@ class GattSession(
     private var gatt: BluetoothGatt? = null
     private val queue = ArrayDeque<Op>()
     private var current: Op? = null
+    /** Services are looked up once per connection; the camera can change the MTU again later. */
+    private var discovering = false
     @Volatile var connected = false
         private set
 
-    private sealed class Op {
-        class Read(val c: BluetoothGattCharacteristic, val done: (ByteArray?) -> Unit) : Op()
-        class Write(val c: BluetoothGattCharacteristic, val value: ByteArray, val done: (Boolean) -> Unit) : Op()
-        class Notify(val c: BluetoothGattCharacteristic, val done: (Boolean) -> Unit) : Op()
+    val name: String? get() = device.name
+
+    private sealed class Op(val c: BluetoothGattCharacteristic) {
+        class Read(c: BluetoothGattCharacteristic, val done: (ByteArray?) -> Unit) : Op(c)
+        class Write(c: BluetoothGattCharacteristic, val value: ByteArray, val done: (Boolean) -> Unit) : Op(c)
+        class Notify(c: BluetoothGattCharacteristic, val done: (Boolean) -> Unit) : Op(c)
+
+        fun fail() = when (this) {
+            is Read -> done(null)
+            is Write -> done(false)
+            is Notify -> done(false)
+        }
     }
 
     fun connect() {
@@ -51,11 +62,20 @@ class GattSession(
 
     fun close() {
         main.post {
-            queue.clear(); current = null; connected = false
+            connected = false
             runCatching { gatt?.disconnect() }
             runCatching { gatt?.close() }
             gatt = null
+            dropRequests()
         }
+    }
+
+    /** Nobody will answer these any more: tell whoever is waiting. */
+    private fun dropRequests() {
+        val waiting = listOfNotNull(current) + queue
+        current = null
+        queue.clear()
+        waiting.forEach { it.fail() }
     }
 
     /** The characteristic with short id [id] (e.g. 0xDD11) in any service, or null. */
@@ -91,11 +111,11 @@ class GattSession(
 
     private fun next() {
         if (current != null) return
-        val g = gatt ?: return queue.clear()
+        val g = gatt ?: return dropRequests()
         val op = queue.poll() ?: return
         current = op
         // A camera that is busy (e.g. bonding) may never answer; don't let one request block the rest.
-        main.postDelayed({ if (current === op) { Log.w(TAG, "GATT request timed out"); finish(null, false) } }, OP_TIMEOUT_MS)
+        main.postDelayed({ if (current === op) { Log.w(TAG, "GATT request timed out"); finish(op.c, null, false) } }, OP_TIMEOUT_MS)
         val started = when (op) {
             is Op.Read -> g.readCharacteristic(op.c)
             is Op.Write -> {
@@ -120,17 +140,18 @@ class GattSession(
                 }
             }
         }
-        if (!started) finish(null, false)
+        if (!started) finish(op.c, null, false)
     }
 
-    private fun finish(value: ByteArray?, ok: Boolean) {
-        val op = current ?: return
+    private fun finish(c: BluetoothGattCharacteristic, value: ByteArray?, ok: Boolean) {
+        // An answer that comes after its request timed out must not end the next one.
+        val op = current?.takeIf { it.c.uuid == c.uuid } ?: return
         current = null
-        io.github.kylian1999.shutterbridge.data.DiagLog.trace("ble") {
-            val (kind, c, data) = when (op) {
-                is Op.Read -> Triple("read", op.c, value)
-                is Op.Write -> Triple("write", op.c, op.value)
-                is Op.Notify -> Triple("notify-on", op.c, null)
+        DiagLog.trace("ble") {
+            val (kind, data) = when (op) {
+                is Op.Read -> "read" to value
+                is Op.Write -> "write" to op.value
+                is Op.Notify -> "notify-on" to null
             }
             val id = SonyBle.shortId(c.uuid)
             "%s %04X %s%s".format(kind, id, if (ok) "ok" else "FAILED", traceValue(id, data))
@@ -145,24 +166,31 @@ class GattSession(
 
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) = main.post {
-            io.github.kylian1999.shutterbridge.data.DiagLog.trace("ble") { "connection state $newState (status $status)" }
+            DiagLog.trace("ble") { "connection state $newState (status $status)" }
             Log.i(TAG, "GATT state $newState (status $status)")
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 connected = true
+                discovering = false
                 // The location packet is 95 bytes; ask for room for it in one write.
-                if (!g.requestMtu(185)) g.discoverServices()
+                if (!g.requestMtu(185)) discover(g)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 val was = connected
                 connected = false
-                queue.clear(); current = null
+                dropRequests()
                 if (was || !autoConnect) listener.onDisconnected(this@GattSession)
             }
         }.let { }
 
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) = main.post {
             Log.i(TAG, "MTU $mtu (status $status)")
-            g.discoverServices()
+            discover(g)
         }.let { }
+
+        private fun discover(g: BluetoothGatt) {
+            if (discovering) return
+            discovering = true
+            g.discoverServices()
+        }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) = main.post {
             Log.i(TAG, "Services: " + g.services.joinToString { it.uuid.toString().substring(0, 8) })
@@ -171,28 +199,28 @@ class GattSession(
         }.let { }
 
         override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray, status: Int) =
-            main.post { finish(value, status == BluetoothGatt.GATT_SUCCESS) }.let { }
+            main.post { finish(c, value, status == BluetoothGatt.GATT_SUCCESS) }.let { }
 
         @Deprecated("Before Android 13")
         override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
             if (Build.VERSION.SDK_INT >= 33) return
             @Suppress("DEPRECATION") val v = c.value
-            main.post { finish(v, status == BluetoothGatt.GATT_SUCCESS) }
+            main.post { finish(c, v, status == BluetoothGatt.GATT_SUCCESS) }
         }
 
         override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) =
             main.post {
                 if (status != BluetoothGatt.GATT_SUCCESS) Log.w(TAG, "Write ${"%04X".format(SonyBle.shortId(c.uuid))} status $status")
-                finish(null, status == BluetoothGatt.GATT_SUCCESS)
+                finish(c, null, status == BluetoothGatt.GATT_SUCCESS)
             }.let { }
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) =
-            main.post { finish(null, status == BluetoothGatt.GATT_SUCCESS) }.let { }
+            main.post { finish(d.characteristic, null, status == BluetoothGatt.GATT_SUCCESS) }.let { }
 
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) =
             main.post {
                 val id = SonyBle.shortId(c.uuid)
-                io.github.kylian1999.shutterbridge.data.DiagLog.trace("ble") { "notify %04X%s".format(id, traceValue(id, value)) }
+                DiagLog.trace("ble") { "notify %04X%s".format(id, traceValue(id, value)) }
                 listener.onNotify(id, value)
             }.let { }
 

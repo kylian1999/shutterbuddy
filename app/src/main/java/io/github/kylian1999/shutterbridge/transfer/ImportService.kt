@@ -91,15 +91,18 @@ class ImportService : Service() {
     private fun finish(done: ImportState.Done) {
         stopForeground(STOP_FOREGROUND_REMOVE)
         val r = done.result
-        val title = getString(if (r.cancelled) R.string.import_stopped else R.string.import_done)
+        val title = getString(if (r.cancelled || r.stoppedBecause != null) R.string.import_stopped else R.string.import_done)
         val text = buildString {
             append(resources.getQuantityString(R.plurals.import_count, r.imported, r.imported))
             if (r.failed.isNotEmpty()) append(" · ").append(getString(R.string.import_failed_short, r.failed.size))
+            if (r.notTried > 0) append(" · ").append(resources.getQuantityString(R.plurals.import_not_tried, r.notTried, r.notTried))
+            r.stoppedBecause?.let { append("\n").append(it) }
         }
         manager().notify(DONE_ID, Notification.Builder(this, CHANNEL_DONE)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(title)
             .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(openApp())
             .setAutoCancel(true)
             .build())

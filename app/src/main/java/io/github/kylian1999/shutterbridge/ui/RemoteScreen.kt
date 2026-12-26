@@ -47,6 +47,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,10 +67,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kylian1999.shutterbridge.camera.CameraProp
 import io.github.kylian1999.shutterbridge.camera.SonyProps
 
-private val DIALS = listOf(
-    SonyProps.EXPOSURE_MODE, SonyProps.F_NUMBER, SonyProps.SHUTTER, SonyProps.ISO,
-    SonyProps.EXPOSURE_BIAS, SonyProps.WHITE_BALANCE, SonyProps.FOCUS_MODE,
-)
 private val Rec = Color(0xFFFF4D4D)
 
 @Composable
@@ -86,6 +83,7 @@ fun RemoteScreen(vm: AppViewModel) {
             Text(tr(R.string.remote_connecting))
             Spacer(Modifier.height(8.dp))
             Text(tr(R.string.allow_connection), color = Muted, fontSize = 13.sp)
+            TextButton(onClick = vm.remote::disconnect) { Text(tr(R.string.action_cancel)) }
         }
         is RemoteState.Live -> RemoteLive(vm, s)
     }
@@ -128,15 +126,17 @@ private fun RemoteLive(vm: AppViewModel, s: RemoteState.Live) {
     val frame by vm.remote.frame.collectAsStateWithLifecycle()
     val busy by vm.remote.busy.collectAsStateWithLifecycle()
     var selected by rememberSaveable { mutableIntStateOf(SonyProps.F_NUMBER) }
-    val available = DIALS.filter { s.props.containsKey(it) }
+    val shown = selected.takeIf { s.props.containsKey(it) } ?: SonyProps.DIALS.firstOrNull { s.props.containsKey(it) } ?: selected
+    val available = SonyProps.DIALS.filter { s.props.containsKey(it) }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth > maxHeight
         val viewer: @Composable (Modifier) -> Unit = { m -> LiveView(frame, s, m) }
         val controls: @Composable (Modifier) -> Unit = { m ->
             Column(m, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                SettingTiles(available, s.props, selected) { selected = it }
-                s.props[selected]?.let { Dial(it) { v -> vm.remote.setProp(selected, v) } }
+                SettingTiles(available, s.props, shown) { selected = it }
+                // A camera without the setting picked last time shows its first one.
+                s.props[shown]?.let { Dial(it) { v -> vm.remote.setProp(shown, v) } }
                 Spacer(Modifier.weight(1f))
                 ShutterRow(s.recording, busy, onPhoto = vm.remote::takePhoto, onMovie = vm.remote::toggleMovie)
             }
@@ -163,11 +163,11 @@ private fun RemoteLive(vm: AppViewModel, s: RemoteState.Live) {
 private fun Header(vm: AppViewModel, s: RemoteState.Live) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(s.model, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text(s.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(Ok))
+                Box(Modifier.size(8.dp).clip(CircleShape).background(if (s.reconnecting) Accent else Ok))
                 Spacer(Modifier.width(6.dp))
-                Text(tr(R.string.remote_live) + if (s.fps > 0) tr(R.string.remote_fps, s.fps.roundToInt()) else "", color = Muted, fontSize = 13.sp)
+                Text(if (s.reconnecting) tr(R.string.remote_reconnecting) else tr(R.string.remote_live) + if (s.fps > 0) tr(R.string.remote_fps, s.fps.roundToInt()) else "", color = Muted, fontSize = 13.sp)
             }
         }
         IconButton(onClick = vm.remote::disconnect) { Icon(Icons.Outlined.LinkOff, tr(R.string.disconnect)) }
@@ -179,8 +179,16 @@ private fun LiveView(frame: androidx.compose.ui.graphics.ImageBitmap?, s: Remote
     Box(modifier.clip(RoundedCornerShape(20.dp)).background(Color.Black)) {
         if (frame != null) Image(frame, tr(R.string.live_view), Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         else CircularProgressIndicator(Modifier.align(Alignment.Center))
+        if (s.reconnecting) Column(
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)),
+            verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            CircularProgressIndicator()
+            Spacer(Modifier.height(10.dp))
+            Text(tr(R.string.remote_reconnecting), color = Color.White, fontSize = 13.sp)
+        }
         Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            s.props[SonyProps.EXPOSURE_MODE]?.let { Pill(SonyProps.format(it.code, it.value)) }
+            s.props[SonyProps.EXPOSURE_MODE]?.let { Pill(it.text()) }
             Spacer(Modifier.weight(1f))
             if (s.recording) Pill("● REC", Rec)
             s.props[SonyProps.BATTERY]?.value?.takeIf { it in 0..100 }?.let { Spacer(Modifier.width(6.dp)); Pill("$it%") }
@@ -194,7 +202,7 @@ private fun LiveView(frame: androidx.compose.ui.graphics.ImageBitmap?, s: Remote
         ) {
             listOf(SonyProps.SHUTTER, SonyProps.F_NUMBER, SonyProps.EXPOSURE_BIAS, SonyProps.ISO).forEach { code ->
                 s.props[code]?.let {
-                    Text((if (code == SonyProps.ISO) "ISO " else "") + SonyProps.format(code, it.value),
+                    Text((if (code == SonyProps.ISO) "ISO " else "") + it.text(),
                         color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
@@ -223,7 +231,7 @@ private fun SettingTiles(codes: List<Int>, props: Map<Int, CameraProp>, selected
                     .clickable { onSelect(code) }.padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
                 Text(SonyProps.label(code), color = if (isSel) Accent else Muted, fontSize = 11.sp)
-                Text(SonyProps.format(code, p.value), fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                Text(p.text(), fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
                     color = if (p.canChange) MaterialTheme.colorScheme.onSurface else Muted)
             }
         }
@@ -233,9 +241,10 @@ private fun SettingTiles(codes: List<Int>, props: Map<Int, CameraProp>, selected
 /** A row of the values a setting can take, centred on the current one, like a camera dial. */
 @Composable
 private fun Dial(prop: CameraProp, onSet: (Long) -> Unit) {
-    val values = remember(prop.choices, prop.range, prop.step) {
+    val values = remember(prop.code, prop.choices, prop.range, prop.step, prop.value) {
         when {
-            prop.choices.isNotEmpty() -> prop.choices
+            // Values without a name stay out of it, but the one that is set now always shows.
+            prop.choices.isNotEmpty() -> prop.choices.filter { prop.texts != null || it == prop.value || SonyProps.hasName(prop.code, it) }
             prop.range != null && (prop.range.last - prop.range.first) / prop.step <= 400 ->
                 (prop.range.first..prop.range.last step prop.step).toList()
             else -> emptyList()
@@ -261,7 +270,7 @@ private fun Dial(prop: CameraProp, onSet: (Long) -> Unit) {
             itemsIndexed(values) { i, v ->
                 val current = i == index
                 Text(
-                    SonyProps.format(prop.code, v),
+                    prop.text(v),
                     modifier = Modifier.clip(RoundedCornerShape(12.dp))
                         .background(if (current) Accent else MaterialTheme.colorScheme.surfaceContainer)
                         .clickable { onSet(v) }.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -300,7 +309,8 @@ private fun ShutterRow(recording: Boolean, busy: Boolean, onPhoto: () -> Unit, o
 /** Shutter and movie button over Bluetooth: no Wi-Fi, no live view, ready as soon as the camera is on. */
 @Composable
 private fun BleRemoteCard(vm: AppViewModel) {
-    val settings by vm.settings.state.collectAsStateWithLifecycle()
+    val cameras by vm.cameras.collectAsStateWithLifecycle()
+    val camera = cameras.active
     val link by io.github.kylian1999.shutterbridge.geo.CameraLink.state.collectAsStateWithLifecycle()
     val remote by io.github.kylian1999.shutterbridge.geo.CameraLink.remote.collectAsStateWithLifecycle()
     var busy by remember { mutableStateOf(false) }
@@ -312,10 +322,10 @@ private fun BleRemoteCard(vm: AppViewModel) {
                     Text(tr(R.string.ble_remote_title), style = MaterialTheme.typography.titleMedium)
                     Text(
                         when {
-                            settings.bleAddress.isBlank() -> tr(R.string.ble_remote_pair_first)
+                            camera?.paired != true -> tr(R.string.ble_remote_pair_first)
                             remote.available && remote.recording -> tr(R.string.ble_remote_recording)
                             remote.available && remote.focused -> tr(R.string.ble_remote_focused)
-                            remote.available -> tr(R.string.ble_remote_ready, settings.bleName.ifBlank { tr(R.string.camera_generic) })
+                            remote.available -> tr(R.string.ble_remote_ready, camera.bleName.ifBlank { tr(R.string.camera_generic) })
                             link is io.github.kylian1999.shutterbridge.geo.LinkState.Connecting -> tr(R.string.link_connecting)
                             else -> tr(R.string.ble_remote_turn_on)
                         },

@@ -26,7 +26,8 @@ import java.util.Date
  */
 object RemoteNotification {
     private const val CHANNEL = "remote"
-    private const val ID = 3
+    /** 1 to 3 belong to the route and the import. */
+    private const val ID = 4
     private const val ACTION_PHOTO = "io.github.kylian1999.shutterbridge.PHOTO"
     private const val ACTION_MOVIE = "io.github.kylian1999.shutterbridge.MOVIE"
 

@@ -4,7 +4,7 @@ import android.content.Intent
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Bundle
-import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -72,6 +72,11 @@ class MainActivity : ComponentActivity() {
             // A newer version on GitHub? Asked only while the app is open, at most once a day.
             LaunchedEffect(prefs.updateCheck) {
                 if (prefs.updateCheck) io.github.kylian1999.shutterbridge.data.UpdateCheck.checkIfDue(applicationContext)
+            }
+            // Why a tap did nothing, for instance switching cameras during an import.
+            val notice by vm.notice.collectAsStateWithLifecycle()
+            LaunchedEffect(notice) {
+                notice?.let { Toast.makeText(applicationContext, it, Toast.LENGTH_LONG).show(); vm.noticeShown() }
             }
             AppTheme(theme) {
                 var tab by rememberSaveable { mutableIntStateOf(TAB_HOME) }

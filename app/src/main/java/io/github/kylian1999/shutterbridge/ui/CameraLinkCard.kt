@@ -4,7 +4,7 @@ import androidx.compose.ui.platform.LocalContext
 import io.github.kylian1999.shutterbridge.geo.CameraPresence
 import android.os.Build
 import androidx.activity.result.IntentSenderRequest
-import io.github.kylian1999.shutterbridge.trp
+import io.github.kylian1999.shutterbridge.data.CameraProfile
 import io.github.kylian1999.shutterbridge.tr
 import io.github.kylian1999.shutterbridge.R
 import android.Manifest
@@ -50,10 +50,12 @@ import io.github.kylian1999.shutterbridge.geo.LinkState
 
 /** Pairing and the switch for sending the phone's location to the camera over Bluetooth. */
 @Composable
-fun CameraLinkCard(vm: AppViewModel) {
-    val s by vm.settings.state.collectAsStateWithLifecycle()
+fun CameraLinkCard(vm: AppViewModel, camera: CameraProfile?) {
+    val s = camera ?: CameraProfile("")
     val pairing by vm.pairing.state.collectAsStateWithLifecycle()
-    val link by CameraLink.state.collectAsStateWithLifecycle()
+    val current by CameraLink.state.collectAsStateWithLifecycle()
+    // The link that is running may be another camera's: the one in use, while a new one is added.
+    val link = if (CameraLink.current?.address.equals(s.bleAddress, ignoreCase = true)) current else LinkState.Off
     var denied by remember { mutableStateOf(false) }
     var action by remember { mutableStateOf<() -> Unit>({}) }
 
@@ -174,7 +176,8 @@ private fun linkText(link: LinkState, on: Boolean): String = when {
 
 /** "Camera on = app active": set up once, then a switch; plus background location for it. */
 @Composable
-private fun AutoStartArea(vm: AppViewModel, s: io.github.kylian1999.shutterbridge.data.AppSettings) {
+private fun AutoStartArea(vm: AppViewModel, s: CameraProfile) {
+    val settings by vm.settings.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     if (!CameraPresence.supported) {
         Text(tr(R.string.auto_unsupported), color = Muted, fontSize = 13.sp)
@@ -204,10 +207,10 @@ private fun AutoStartArea(vm: AppViewModel, s: io.github.kylian1999.shutterbridg
             Text(tr(R.string.auto_sub), color = Muted, fontSize = 13.sp)
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = s.autoStart, onCheckedChange = vm::setAutoStart)
+        Switch(checked = settings.autoStart, onCheckedChange = vm::setAutoStart)
     }
     // Sending location after a background start needs "Allow all the time".
-    if (s.autoStart && s.locationToCamera && Build.VERSION.SDK_INT >= 29) {
+    if (settings.autoStart && s.locationToCamera && Build.VERSION.SDK_INT >= 29) {
         var granted by remember { mutableStateOf(hasBackgroundLocation(context)) }
         val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it || hasBackgroundLocation(context) }
         if (!granted) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
