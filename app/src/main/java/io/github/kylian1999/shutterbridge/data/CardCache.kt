@@ -35,7 +35,7 @@ object CardCache {
 
     internal fun encode(files: List<CameraFile>): String = JSONArray().also { all ->
         files.forEach {
-            all.put(JSONObject().put("n", it.name).put("s", it.size).put("c", it.cameraTime).put("k", it.kind.name).apply { if (it.unnamed) put("u", true) })
+            all.put(JSONObject().put("n", it.name).put("s", it.size).put("c", it.cameraTime).put("k", it.kind.name).apply { if (it.unnamed) put("u", true); if (it.missed > 0) put("m", it.missed) })
         }
     }.toString()
 
@@ -45,7 +45,7 @@ object CardCache {
             val o = all.getJSONObject(i)
             // Up to 0.4.4 the time ("t") was in the phone's time zone.
             val time = if (o.has("c")) o.getLong("c") else CameraClock.fromPhoneMillis(o.getLong("t"))
-            CameraFile(0, o.getString("n"), o.getLong("s"), time, MediaKind.valueOf(o.getString("k")), cached = true, unnamed = o.optBoolean("u"))
+            CameraFile(0, o.getString("n"), o.getLong("s"), time, MediaKind.valueOf(o.getString("k")), cached = true, unnamed = o.optBoolean("u"), missed = o.optInt("m"))
         }
     }
 

@@ -126,15 +126,18 @@ class WebRemoteTest {
     private var recording = false
     private var aperture = "5.6"
     private var slowPhotos = 0
+    @Volatile private var streams = 0
+    @Volatile private var breakStream = false
 
     private fun packet(kind: Int, picture: ByteArray): ByteArray = byteArrayOf(0xFF.toByte(), kind.toByte(), 0, 1, 0, 0, 0, 0) +
         ByteBuffer.allocate(128).putInt(0x24356879).put((picture.size shr 16).toByte()).putShort(picture.size.toShort()).put(3).array() + picture + ByteArray(3)
 
     private val server: FakeWebServer = FakeWebServer { r, out ->
-        if (r.path == "/liveview") {
+        if (r.path == "/liveview" && breakStream) out.reply(503, "") else if (r.path == "/liveview") {
+            streams++
             out.write("HTTP/1.1 200 OK\r\n\r\n".toByteArray())
-            while (true) { out.write(packet(2, ByteArray(40)) + packet(1, "picture".toByteArray())); out.flush(); Thread.sleep(10) }
-        }
+            while (!breakStream) { out.write(packet(2, ByteArray(40)) + packet(1, "picture".toByteArray())); out.flush(); Thread.sleep(10) }
+        } else {
         val q = JSONObject(r.body)
         val params = q.getJSONArray("params")
         calls += q.getString("method") + params.let { if (it.length() == 0) "" else it.toString() }
@@ -164,6 +167,7 @@ class WebRemoteTest {
             "startLiveview" -> result("${this.server.url}/liveview")
             else -> result(0)
         })
+        }
     }
 
     private fun open() = WebRemote.open(SocketFactory.getDefault(), "127.0.0.1", "ILCE-6000", listOf(server.port))
@@ -191,10 +195,17 @@ class WebRemoteTest {
         assertEquals(1L, remote.refresh()[SonyProps.MOVIE_RECORDING]!!.value)
         assertTrue(remote.movie(false))
 
-        val until = System.nanoTime() + 3_000_000_000
-        var picture: ByteArray? = null
-        while (picture == null && System.nanoTime() < until) { picture = remote.liveViewFrame(); Thread.sleep(5) }
-        assertArrayEquals("picture".toByteArray(), picture)
+        fun picture(): ByteArray? {
+            val until = System.nanoTime() + 6_000_000_000
+            while (System.nanoTime() < until) { remote.liveViewFrame()?.let { return it }; Thread.sleep(5) }
+            return null
+        }
+        assertArrayEquals("picture".toByteArray(), picture())
+        // Switching modes ends the stream for a while; it comes back by itself.
+        breakStream = true; Thread.sleep(1_200); remote.liveViewFrame()
+        breakStream = false
+        assertArrayEquals("picture".toByteArray(), picture())
+        assertEquals(2, streams); assertTrue(calls.count { it == "startLiveview" } > 1)
         remote.close()
         assertTrue("stopRecMode" in calls)
     }

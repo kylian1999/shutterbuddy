@@ -39,6 +39,11 @@ class GattSession(
     private var current: Op? = null
     /** Services are looked up once per connection; the camera can change the MTU again later. */
     private var discovering = false
+    /** After giving up on a connection that did not get going: look for the camera again. */
+    private var again = false
+    /** Phones exist that never answer the request for a larger MTU. */
+    private val withoutMtu = Runnable { gatt?.takeIf { connected }?.let(::discover) }
+    private val stuck = Runnable { gatt?.takeIf { connected }?.let(::restart) }
     @Volatile var connected = false
         private set
 
@@ -63,11 +68,29 @@ class GattSession(
     fun close() {
         main.post {
             connected = false
+            again = false
+            main.removeCallbacks(withoutMtu); main.removeCallbacks(stuck)
             runCatching { gatt?.disconnect() }
             runCatching { gatt?.close() }
             gatt = null
             dropRequests()
         }
+    }
+
+    private fun discover(g: BluetoothGatt) {
+        if (discovering) return
+        discovering = true
+        g.discoverServices()
+    }
+
+    /**
+     * Connected, but the camera does not tell what it offers. Disconnecting by hand also ends
+     * Android's own waiting for the camera, so that has to be asked for again afterwards.
+     */
+    private fun restart(g: BluetoothGatt) {
+        Log.w(TAG, "No services from the camera; connecting again")
+        again = autoConnect
+        g.disconnect()
     }
 
     /** Nobody will answer these any more: tell whoever is waiting. */
@@ -171,13 +194,17 @@ class GattSession(
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 connected = true
                 discovering = false
+                main.postDelayed(withoutMtu, MTU_TIMEOUT_MS)
+                main.postDelayed(stuck, READY_TIMEOUT_MS)
                 // The location packet is 95 bytes; ask for room for it in one write.
                 if (!g.requestMtu(185)) discover(g)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 val was = connected
                 connected = false
+                main.removeCallbacks(withoutMtu); main.removeCallbacks(stuck)
                 dropRequests()
                 if (was || !autoConnect) listener.onDisconnected(this@GattSession)
+                if (again) { again = false; main.postDelayed({ gatt?.connect() }, 2_000) }
             }
         }.let { }
 
@@ -186,16 +213,10 @@ class GattSession(
             discover(g)
         }.let { }
 
-        private fun discover(g: BluetoothGatt) {
-            if (discovering) return
-            discovering = true
-            g.discoverServices()
-        }
-
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) = main.post {
             Log.i(TAG, "Services: " + g.services.joinToString { it.uuid.toString().substring(0, 8) })
-            if (status == BluetoothGatt.GATT_SUCCESS) listener.onReady(this@GattSession)
-            else g.disconnect()
+            main.removeCallbacks(stuck)
+            if (status == BluetoothGatt.GATT_SUCCESS) listener.onReady(this@GattSession) else restart(g)
         }.let { }
 
         override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray, status: Int) =
@@ -241,5 +262,7 @@ class GattSession(
         }
         private const val TAG = "ShutterBuddyBle"
         private const val OP_TIMEOUT_MS = 5_000L
+        private const val MTU_TIMEOUT_MS = 4_000L
+        private const val READY_TIMEOUT_MS = 25_000L
     }
 }

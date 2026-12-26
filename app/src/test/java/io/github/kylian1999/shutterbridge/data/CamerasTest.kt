@@ -142,6 +142,25 @@ class ImportedFilesTest {
         assertFalse(file("20261209_120002.JPG", 1234, "2026-12-09T12:00:02", unnamed = true) in have)
     }
 
+    @Test fun aFileThatGetsItsNameLaterIsNotNew() {
+        val have = ImportedFiles().plus(listOf(ImportedFiles.keyOf(file("20261209_120001.JPG", 1234, "2026-12-09T12:00:01", unnamed = true))))
+        assertTrue("still without a name", file("20261209_120001.JPG", 1234, "2026-12-09T12:00:01", unnamed = true) in have)
+        assertTrue("now with its name", photo in have)
+        assertFalse(file("DSC00001.JPG", 1234, "2026-12-09T12:00:02") in have)
+    }
+
+    /** RAW files can all be the same size, and a burst has the same second. */
+    @Test fun aBurstIsRatherImportedTwiceThanMissed() {
+        fun raw(n: Int) = file("DSC0000$n.ARW", 24_000_000, "2026-12-09T12:00:01")
+        fun nameless(n: Int) = file("20261209_120001-$n.ARW", 24_000_000, "2026-12-09T12:00:01", unnamed = true)
+        val one = ImportedFiles().plus(listOf(ImportedFiles.keyOf(nameless(1))))
+        assertEquals("one of these is here, but which?", emptySet<String>(), one.among(listOf(raw(1), raw(2), raw(3))))
+        val named = ImportedFiles().plus(listOf(raw(1).key))
+        assertEquals("another one has that name", setOf(raw(1).key), named.among(listOf(raw(1), nameless(2))))
+        val all = named.plus(listOf(raw(2).key, raw(3).key))
+        assertEquals(3, all.among(listOf(raw(1), nameless(2), nameless(3))).size)
+    }
+
     @Test fun countsEveryFileOnce() {
         val have = ImportedFiles().plus(listOf(photo.key, photo.key, "broken", "a|b", "DSC|x|1|2"))
         assertEquals(2, have.count)

@@ -4,10 +4,12 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import io.github.kylian1999.shutterbridge.data.CameraProfile
@@ -22,6 +24,8 @@ import io.github.kylian1999.shutterbridge.ui.CameraState
 import io.github.kylian1999.shutterbridge.ui.ImportState
 import io.github.kylian1999.shutterbridge.ui.RemoteState
 import org.junit.After
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -103,6 +107,11 @@ class ScreensTest : FakePhone() {
             tap(R.string.tab_home)
             compose.onNode(hasContentDescription(app.getString(R.string.settings_title))).performClick()
             picture("8-settings")
+            tap(R.string.settings_cameras); picture("9-cameras")
+            compose.onAllNodes(hasText(app.getString(R.string.cameras_add))).onFirst().performScrollTo().performClick(); picture("10-add")
+            assertNotNull(vm.draft.value)
+            tap(R.string.tab_import); compose.waitForIdle()
+            assertNull("a camera that is not being added any more must not catch the changes", vm.draft.value)
         }
     }
 

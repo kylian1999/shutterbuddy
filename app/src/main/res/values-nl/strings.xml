@@ -348,6 +348,8 @@
     <string name="credits_osm">Kaartgegevens © OpenStreetMap-bijdragers, beschikbaar onder de Open Database License (ODbL). De kaarttegels worden geleverd door de OpenStreetMap Foundation.</string>
     <string name="credits_osm_link">openstreetmap.org/copyright</string>
     <string name="credits_libs">Opensourcesoftware</string>
+    <string name="credits_protocol_title">Cameraprotocollen</string>
+    <string name="credits_protocol">Wat openbaar bekend is over hoe Sony-camera\'s met een telefoon praten, dankzij libgphoto2, ImagingEdge4Linux, rocc, pysony en sony-pm-alt.</string>
     <string name="credits_source">Broncode en meldingen</string>
     <string name="credits_trademark">Sony, Alpha en de namen van cameramodellen zijn handelsmerken van Sony Group Corporation.</string>
     <string name="import_recommended">Aanbevolen</string>

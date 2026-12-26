@@ -14,31 +14,67 @@ import kotlin.math.abs
  * size and time agree. The time may be off by a time zone: earlier versions stored it in the
  * phone's zone, so the same photo had another time after a trip.
  */
-class ImportedFiles private constructor(private val byName: Map<String, List<Long>>, private val bySize: Map<Long, List<Long>>, val count: Int) {
+class ImportedFiles private constructor(
+    private val byName: Map<String, List<Long>>,
+    /** For files without a name: everything of one size. */
+    private val bySize: Map<Long, List<Entry>>,
+    val count: Int,
+) {
     constructor() : this(emptyMap(), emptyMap(), 0)
 
-    operator fun contains(file: CameraFile): Boolean =
-        byName[nameKey(file.name, file.size)].orEmpty().any { sameMoment(it, file.cameraTime) } ||
-            // Without its real name a file can only be recognised by size and time.
-            (file.unnamed && file.size > 0 && file.cameraTime > 0 &&
-                bySize[file.size].orEmpty().any { it == file.cameraTime || CameraClock.fromPhoneMillis(it) == file.cameraTime })
+    private class Entry(val nameKey: String, val time: Long, val unnamed: Boolean) {
+        fun isAt(cameraTime: Long) = time == cameraTime || CameraClock.fromPhoneMillis(time) == cameraTime
+    }
+
+    operator fun contains(file: CameraFile): Boolean = file.key in among(listOf(file))
+
+    /**
+     * The keys of those of [files], all from one card, that are here already.
+     *
+     * A camera sometimes gives no name for a file, now or when it was imported. Then size and
+     * time have to do. In a burst of RAW files those can be equal, so that only counts when
+     * there are as many such files here as on the card: rather one twice than one missed.
+     */
+    fun among(files: List<CameraFile>): Set<String> {
+        val here = HashSet<String>()
+        val rest = ArrayList<CameraFile>()
+        for (file in files) if (hasName(file)) here += file.key else if (file.size > 0 && file.cameraTime > 0) rest += file
+        for ((sizeAndTime, left) in rest.groupBy { it.size to it.cameraTime }) {
+            val entries = bySize[sizeAndTime.first].orEmpty().filter { it.isAt(sizeAndTime.second) }
+            if (entries.isEmpty()) continue
+            val taken = files.filter { it.size == sizeAndTime.first && it.cameraTime == sizeAndTime.second && it.key in here }.mapTo(HashSet()) { nameKey(it.name, it.size) }
+            val (nameless, named) = entries.filter { it.nameKey !in taken }.partition { it.unnamed }
+            val (unnamedLeft, namedLeft) = left.partition { it.unnamed }
+            // A file with a name can only be one that had none when it was imported.
+            val matched = if (namedLeft.size <= nameless.size) namedLeft else emptyList()
+            matched.forEach { here += it.key }
+            if (unnamedLeft.size <= nameless.size - matched.size + named.size) unnamedLeft.forEach { here += it.key }
+        }
+        return here
+    }
+
+    private fun hasName(file: CameraFile) = byName[nameKey(file.name, file.size)].orEmpty().any { sameMoment(it, file.cameraTime) }
 
     fun plus(keys: Collection<String>): ImportedFiles {
         val names = HashMap(byName)
         val sizes = HashMap(bySize)
         var added = 0
         for (key in keys) {
-            val (name, size, time) = split(key) ?: continue
+            val (name, size, time) = split(key.removePrefix(UNNAMED)) ?: continue
             val k = nameKey(name, size)
             if (time in names[k].orEmpty()) continue
             names[k] = names[k].orEmpty() + time
-            sizes[size] = sizes[size].orEmpty() + time
+            sizes[size] = sizes[size].orEmpty() + Entry(k, time, unnamed = key.startsWith(UNNAMED))
             added++
         }
         return ImportedFiles(names, sizes, count + added)
     }
 
     companion object {
+        /** Before the key of a file that came without a name. No name on a card can have this. */
+        private const val UNNAMED = "?"
+        fun keyOf(file: CameraFile) = if (file.unnamed) UNNAMED + file.key else file.key
+
         private const val QUARTER_MS = 15 * 60_000L
         private const val MAX_ZONES_APART_MS = 26 * 3600_000L
 
@@ -78,8 +114,8 @@ class ImportedStore private constructor(context: Context) {
 
     @Synchronized
     fun add(photo: CameraFile) {
-        runCatching { file.appendText(photo.key + "\n") }.onFailure { Log.w("ShutterBuddy", "Import history not saved", it) }
-        _files.value = _files.value.plus(listOf(photo.key))
+        runCatching { file.appendText(ImportedFiles.keyOf(photo) + "\n") }.onFailure { Log.w("ShutterBuddy", "Import history not saved", it) }
+        _files.value = _files.value.plus(listOf(ImportedFiles.keyOf(photo)))
     }
 
     @Synchronized

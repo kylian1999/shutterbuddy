@@ -11,6 +11,6 @@ ShutterBuddy is an open-source companion app for Sony cameras. No Sony account o
 <li><b>Several cameras</b>, a map of your route and shots (OpenStreetMap), and a home screen widget.</li>
 </ul>
 
-Tested with the Sony ZV-E10. Other Sony cameras that use the same protocols should work; the app can share a camera report to help add support.
+Tested with the Sony ZV-E10. Other Sony cameras that use the same protocols should work, and support for older Sony cameras over Wi-Fi is experimental; the app can share a camera report to help add support.
 
 Not affiliated with or endorsed by Sony.

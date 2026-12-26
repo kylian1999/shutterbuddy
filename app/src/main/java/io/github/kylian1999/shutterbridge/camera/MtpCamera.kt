@@ -153,7 +153,12 @@ class MtpCamera private constructor(
             while (offset < file.size) {
                 if (cancelled.get()) throw CancellationException()
                 val want = min(CHUNK.toLong(), file.size - offset)
-                val read = locked { mtp.getPartialObject(file.handle, offset, want, buffer) }
+                val read = try {
+                    locked { mtp.getPartialObject(file.handle, offset, want, buffer) }
+                } catch (e: IOException) {
+                    if (closed) throw e
+                    0L // Android's way to say it failed, whatever the reason: sorted out below
+                }
                 if (read <= 0) {
                     // Nothing came at all: maybe the camera does not do parts. Try in one go.
                     if (offset > startAt || startAt > 0 || partialReadWorks == true) throw refused(file)

@@ -201,14 +201,20 @@ class WebRemote private constructor(
 
     override fun liveViewFrame(): ByteArray? = frame.getAndSet(null)
 
-    /** Reads the stream on its own thread and keeps the newest picture; older ones are skipped. */
+    /**
+     * Reads the stream on its own thread and keeps the newest picture; older ones are skipped.
+     * Cameras end the stream now and then, when switching between photo and movie for instance.
+     * Then it is asked for again for as long as the session lasts; whether the camera itself is
+     * still there shows from the other requests.
+     */
     private fun startLiveView() {
-        val url = call("startLiveview").optString(0)
-        val from = WebClient.Address.parse(url) ?: throw IOException(tr(R.string.err_unexpected_answer))
+        fun ask() = WebClient.Address.parse(call("startLiveview").optString(0)) ?: throw IOException(tr(R.string.err_unexpected_answer))
+        var from = ask()
         thread(isDaemon = true, name = "web-liveview") {
             var failures = 0
-            while (!closed && failures < 5) {
+            while (!closed) {
                 try {
+                    if (failures > 0) from = ask()
                     client.get(from).use { answer ->
                         val input = DataInputStream(answer.body)
                         while (!closed) {
@@ -220,7 +226,7 @@ class WebRemote private constructor(
                     if (closed) return@thread
                     Log.w(TAG, "Live view stream stopped: ${e.message}")
                     failures++
-                    Thread.sleep(500)
+                    Thread.sleep(minOf(500L * failures, 3_000L))
                 }
             }
         }

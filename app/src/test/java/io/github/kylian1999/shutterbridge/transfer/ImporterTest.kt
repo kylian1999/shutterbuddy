@@ -26,9 +26,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -123,6 +125,31 @@ class ImporterTest {
         val result = import(Local(mapOf(1 to jpeg(), 3 to jpeg(date = null), 4 to jpeg())), files)
         assertEquals(3, result.imported); assertEquals(1, result.failed.size); assertNull(result.stoppedBecause)
         assertTrue("nothing half on the phone", media.entries.values.none { it.pending })
+    }
+
+    /** An older camera breaks off one download, while it still answers other requests. */
+    @Test fun aBrokenDownloadCarriesOn() {
+        val photo = jpeg()
+        val starts = ArrayList<Long>()
+        val source = object : FileSource {
+            override fun download(file: CameraFile, target: ParcelFileDescriptor, cancelled: AtomicBoolean, startAt: Long, onProgress: (Long) -> Unit) {
+                starts += startAt
+                val end = if (starts.size == 1) 100 else photo.size
+                FileOutputStream(target.fileDescriptor).let { it.channel.position(startAt); it.write(photo, startAt.toInt(), end - startAt.toInt()) }
+                onProgress(end.toLong())
+                if (starts.size == 1) throw java.io.EOFException("gone")
+            }
+        }
+        val result = Importer(app).importAll(source, ImportJob(listOf(CameraFile(1, "A.ARW", MediaKind.RAW)), "ZV-E10", AppSettings()), AtomicBoolean(), reconnect = { source }, onImported = {}) {}
+        assertEquals(emptyList<String>(), result.failed); assertEquals(listOf(0L, 100L), starts)
+        assertArrayEquals(photo, entry("A.ARW").file.readBytes())
+    }
+
+    /** Android closes an app that starts such a service and then does not show its notification. */
+    @Test fun theServiceShowsItselfAlsoWhenTheImportIsOver() {
+        val service = Robolectric.buildService(ImportService::class.java).create().startCommand(0, 1)
+        assertEquals(2, shadowOf(service.get()).lastForegroundNotificationId)
+        assertTrue(shadowOf(service.get()).isStoppedBySelf)
     }
 
     @Test fun stopsWhenEverythingFails() {

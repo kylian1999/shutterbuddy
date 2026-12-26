@@ -98,8 +98,8 @@ class WebCamera private constructor(
                 for (child in page.children) {
                     if (child.localName == "container" && depth < MAX_DEPTH) folder(child.getAttribute("id"), depth + 1)
                     else if (child.localName == "item") {
-                        val file = item(child, files.size)
-                        if (file == null) unread++ else files += file
+                        val copies = child.childElements().filter { it.localName == "res" && it.textContent.isNotBlank() }
+                        if (copies.isEmpty()) unread++ else item(child, copies, files.size)?.let { files += it }
                     }
                     onProgress(++seen, files)
                 }
@@ -114,12 +114,12 @@ class WebCamera private constructor(
     /**
      * One photo or video. It comes with several addresses: the original and smaller copies. For
      * RAW files these cameras offer only a JPEG copy over Wi-Fi, so that is what it is called then.
+     * Null for anything the app does not import.
      */
-    private fun item(e: Element, handle: Int): CameraFile? {
+    private fun item(e: Element, copies: List<Element>, handle: Int): CameraFile? {
         val title = e.all("title").firstOrNull()?.textContent?.trim().orEmpty()
-        val copies = e.childElements().filter { it.localName == "res" && it.textContent.isNotBlank() }
         val thumb = copies.firstOrNull { "JPEG_TN" in it.getAttribute("protocolInfo") }
-        val best = copies.maxByOrNull { rank(it) } ?: return null
+        val best = copies.maxBy { rank(it) }
         val url = best.textContent.trim()
         val isJpeg = "image/jpeg" in best.getAttribute("protocolInfo")
         val name = when {

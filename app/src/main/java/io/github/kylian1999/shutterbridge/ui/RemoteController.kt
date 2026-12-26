@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
 
 sealed interface RemoteState {
     data object Off : RemoteState
@@ -82,7 +83,7 @@ class RemoteController(app: Application) {
             var failures = 0
             // Stay with this camera, also when another one becomes the active one meanwhile.
             var cameraId = CameraStore.active?.id
-            anyActive = true
+            running.incrementAndGet()
             try {
                 before?.join()
                 while (true) {
@@ -109,7 +110,7 @@ class RemoteController(app: Application) {
                     delay(1_000L * failures)
                 }
             } finally {
-                anyActive = false
+                running.decrementAndGet()
                 network.leave(left)
                 _frame.value = null
             }
@@ -230,7 +231,8 @@ class RemoteController(app: Application) {
         private const val STABLE_NS = 20_000_000_000L
 
         /** True while a camera is under remote control, or being connected for it. */
-        @Volatile var anyActive = false
-            private set
+        val anyActive: Boolean get() = running.get() > 0
+        /** Counted: a session that is still saying goodbye must not switch this off for the next. */
+        private val running = AtomicInteger()
     }
 }

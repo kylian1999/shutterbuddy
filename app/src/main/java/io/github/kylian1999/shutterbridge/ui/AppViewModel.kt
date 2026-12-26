@@ -14,7 +14,6 @@ import io.github.kylian1999.shutterbridge.data.CameraList
 import io.github.kylian1999.shutterbridge.data.CameraProfile
 import io.github.kylian1999.shutterbridge.data.CameraStore
 import io.github.kylian1999.shutterbridge.data.DiagLog
-import io.github.kylian1999.shutterbridge.data.ImportedFiles
 import io.github.kylian1999.shutterbridge.data.ImportedStore
 import io.github.kylian1999.shutterbridge.data.MediaLog
 import io.github.kylian1999.shutterbridge.data.Settings
@@ -107,10 +106,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setFilter(f: Filter) { _filter.value = f }
 
-    fun visibleFiles(all: List<CameraFile>, filter: Filter, have: ImportedFiles): List<CameraFile> {
+    fun visibleFiles(all: List<CameraFile>, filter: Filter, have: Set<String>): List<CameraFile> {
         val s = settings.state.value
         return all.filter { f ->
-            val isNew = f !in have
+            val isNew = f.key !in have
             (s.importRaw || f.kind != MediaKind.RAW) &&
                 (!s.hideImported || isNew) &&
                 when (filter) {

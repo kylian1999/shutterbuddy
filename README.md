@@ -26,8 +26,11 @@ Sony account or Sony app needed.
   nothing to type. The ZV-E10 cannot: it returns an empty name, so there the details are entered once.
 - **Remote control with live view** (camera in *Smartphone Connect*). Set aperture, shutter speed, ISO,
   exposure compensation, white balance and focus mode. Take photos, and start or stop video recording.
-- **Your cameras.** Keep a list of all your cameras, each with its own Bluetooth pairing and Wi-Fi
-  details. A camera you connect is added by itself; switch cameras from the overview screen. With
+- **Picks up where it left off.** When the camera drops the Wi-Fi link, an import goes on from the last
+  byte and the remote control connects again by itself. A file without a readable name on the camera
+  is still shown and can be imported.
+- **Your cameras.** Keep a list of all your cameras, each with its own Bluetooth pairing, Wi-Fi
+  details and card. Two cameras of the same model are kept apart by their serial number. A camera you connect is added by itself; switch cameras from the overview screen. With
   "start when the camera turns on" set up, a saved camera that turns on becomes the active one.
 - **Map** of your route and your geotagged shots, by day (OpenStreetMap).
 - **Overview screen and home screen widget.** See the camera's battery and free space, the
@@ -51,8 +54,9 @@ The release APK is signed with the ShutterBuddy key (SHA-256 of the certificate:
 
 ## Camera support
 
-Sony uses the same protocols across many models, so much more than the ZV-E10 should work. Only
-the ZV-E10 has been tested so far. **Have another Sony camera? Please help:** connect it, then go to
+ShutterBuddy does not go by a list of models: it asks the camera what it can do, and speaks both the
+newer protocol (PTP/IP) and the older one (UPnP and Sony's Camera Remote API). So much more than the
+ZV-E10 should work, but only the ZV-E10 has been tested on a real camera so far. **Have another Sony camera? Please help:** connect it, then go to
 Settings → *Camera report*. That page walks you through it: it shows which connection types are in the
 report so far, lets you read the report, and opens a
 [camera report issue](../../issues/new?template=camera-report.yml) on GitHub with the report copied (and
@@ -65,10 +69,11 @@ addresses, network names or passwords.
 | ZV-E10 (firmware 2.00) | ✅ tested | ✅ tested | ✅ tested | ✅ tested |
 | Imaging Edge Mobile models, about 2018–2021 (ZV-1, a6100, a6400, a6600, a7 III, a7R III/IV, a7C, a9, RX100 VI/VII) | likely | likely | likely | likely |
 | Creators' App models, 2021 and later (a7 IV, a6700, ZV-E10 II, ZV-E1, FX30, a7C II, a1) | likely | unknown | unknown | likely |
-| Older models with PlayMemories apps (a6000, a7 II, RX100 III–V) | likely | ❌ different protocol | ❌ different protocol | ❌ no Bluetooth location |
+| Older models with PlayMemories apps (a6000, a7 II, RX100 III–V) | likely | 🧪 experimental | 🧪 experimental | ❌ no Bluetooth location |
 
 "Likely" means the model uses the same protocol family as the ZV-E10, but nobody has
-tested it with ShutterBuddy yet.
+tested it with ShutterBuddy yet. "Experimental" means that support was written from public documentation
+of the older protocol and only tried against a simulated camera, never against a real one.
 
 For comparison, see the [ZV-E10 reference report](docs/camera-reports/ZV-E10.txt).
 
@@ -103,6 +108,9 @@ The debug build installs as a separate app ("ShutterBuddy debug"). Release build
   - `0x9209` reads all settings and `0x9205` changes one.
   - `0x9207` presses the shutter and movie buttons.
   - Live view comes from object handle `0xFFFFC002`.
+- **Wi-Fi, older cameras (experimental):**
+  - Import: UPnP ContentDirectory on port 64321, with plain HTTP downloads.
+  - Remote control: the JSON Camera Remote API on port 8080 or 10000, with live view as a stream of JPEGs.
 - **Bluetooth LE:**
   - Location service `8000DD00-…`: the app writes 95-byte location packets to `DD11`, after the lock and enable writes on `DD30`/`DD31` (where the camera has them).
   - Pairing service `8000EE00-…`.
@@ -124,6 +132,10 @@ traffic goes only to the camera and, for the map, to OpenStreetMap tile servers.
 - [osmdroid](https://github.com/osmdroid/osmdroid) (Apache License 2.0) for the map view.
 - Fonts: Barlow Semi Condensed, Archivo, Familjen Grotesk, Chivo, Bricolage Grotesque and Red Hat
   Display, under the SIL Open Font License 1.1 (licences in `app/src/main/assets/licenses`).
+- What is publicly known about Sony's camera protocols, thanks to
+  [libgphoto2](https://github.com/gphoto/libgphoto2), [ImagingEdge4Linux](https://github.com/schorschii/ImagingEdge4Linux),
+  [rocc](https://github.com/simonmitchell/rocc), [pysony](https://github.com/Bloodevil/sony_camera_api) and
+  [sony-pm-alt](https://github.com/falk0069/sony-pm-alt).
 - Jetpack Compose, AndroidX and Glance (Apache License 2.0), Kotlin and kotlinx.coroutines (Apache License 2.0),
   Material icons (Apache License 2.0).
 

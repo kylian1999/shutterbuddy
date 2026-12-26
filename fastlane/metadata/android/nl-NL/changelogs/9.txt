@@ -1,0 +1,7 @@
+- Een wifi-verbinding annuleren blokkeert import en live beeld niet meer
+- Bestanden waarvan de camera geen naam geeft zijn zichtbaar
+- Bediening en import verbinden zelf opnieuw
+- Elke camera een eigen lijst, status en geheugen, ook twee van hetzelfde model
+- Oudere Sony-camera's via wifi (experimenteel)
+- Niet meer dubbel importeren na een reis naar een andere tijdzone
+- Kijkt eerst of er genoeg ruimte is

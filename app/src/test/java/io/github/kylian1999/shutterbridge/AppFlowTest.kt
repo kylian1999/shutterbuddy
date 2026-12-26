@@ -6,6 +6,7 @@ import io.github.kylian1999.shutterbridge.ui.AppViewModel
 import io.github.kylian1999.shutterbridge.ui.CameraSession
 import io.github.kylian1999.shutterbridge.ui.CameraState
 import io.github.kylian1999.shutterbridge.ui.ImportState
+import io.github.kylian1999.shutterbridge.ui.RemoteController
 import io.github.kylian1999.shutterbridge.ui.RemoteState
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -187,6 +188,25 @@ class AppFlowTest : FakePhone() {
         fake.refused.clear(); fake.nameless.clear()
         connect()
         assertEquals(30, vm.newFiles().size); assertEquals(0, ready!!.unread)
+    }
+
+    /** One damaged file for good, and the rest was deleted on the camera. */
+    @Test fun deletedFilesDoNotHauntTheList() {
+        fake.fill(10); fake.refused += 101
+        connect(); disconnect()
+        fake.items.removeAll { it.handle in 104..110 }
+        val shown = (1..3).map { connect(); ready!!.files.size.also { disconnect() } }
+        assertEquals(listOf(9, 9, 2), shown)
+        assertEquals(2, CameraStore.active!!.cardFiles)
+    }
+
+    @Test fun quicklyStoppingAndStartingTheRemoteCounts() {
+        vm.connectRemote(); waitFor("live view") { live != null }
+        assertTrue(RemoteController.anyActive)
+        vm.remote.disconnect(); vm.remote.connect()
+        waitFor("live view again") { live != null && fake.sessions.get() == 2 }
+        assertTrue("another camera must not take over now", RemoteController.anyActive)
+        vm.remote.disconnect(); waitFor("the end") { !RemoteController.anyActive }
     }
 
     @Test fun aCameraThatSwitchesOffWhileReadingSaysSo() {

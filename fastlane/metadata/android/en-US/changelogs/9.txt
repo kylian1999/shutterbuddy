@@ -1,0 +1,7 @@
+- Cancelling a Wi-Fi connection no longer blocks import and live view
+- Files the camera gives no name for are shown, not hidden
+- Remote control and import reconnect by themselves
+- Every camera has its own list, status and memory, also two of the same model
+- Older Sony cameras over Wi-Fi (experimental)
+- No more double imports after a trip to another time zone
+- Checks for free space first

@@ -287,7 +287,8 @@ private fun CardNotes(ready: CameraState.Ready, unnamed: List<CameraFile>, onSel
 private fun Gallery(vm: AppViewModel, ready: CameraState.Ready) {
     val filter by vm.filter.collectAsStateWithLifecycle()
     val selection by vm.selection.collectAsStateWithLifecycle()
-    val have by vm.imported.files.collectAsStateWithLifecycle()
+    val history by vm.imported.files.collectAsStateWithLifecycle()
+    val have = remember(ready.files, history) { history.among(ready.files) }
     val settings by vm.settings.state.collectAsStateWithLifecycle()
     val visible = remember(ready.files, filter, have, settings) {
         vm.visibleFiles(ready.files, filter, have).distinctBy { it.key }
@@ -323,7 +324,7 @@ private fun Gallery(vm: AppViewModel, ready: CameraState.Ready) {
             if (ready.viaWifi) IconButton(onClick = vm::disconnectWifi) { Icon(Icons.Outlined.WifiOff, tr(R.string.wifi_disconnect)) }
         }
         if (ready.refreshing == null) {
-            CardNotes(ready, remember(ready.files, have) { ready.files.filter { it.unnamed && !it.cached && it !in have } }, vm::selectAll)
+            CardNotes(ready, remember(ready.files, have) { ready.files.filter { it.unnamed && !it.cached && it.key !in have } }, vm::selectAll)
         }
     }
     val chip = @Composable { f: Filter ->
@@ -360,7 +361,7 @@ private fun Gallery(vm: AppViewModel, ready: CameraState.Ready) {
                         )
                     }
                     items(files, key = { it.key }) { file ->
-                        Tile(vm, file, file.key in selection, file in have, usable = ready.refreshing != null || !file.cached)
+                        Tile(vm, file, file.key in selection, file.key in have, usable = ready.refreshing != null || !file.cached)
                     }
                 }
             }

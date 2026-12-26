@@ -50,20 +50,17 @@ class LocationService : Service(), LocationListener {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { quit(); return START_NOT_STICKY }
+        starting = false
+        createChannel()
         val route = Settings(this).state.value.tracking
         val camera = CameraStore.active
         val paired = camera?.paired == true
         val cameraHere = isCameraHere()
         // Runs while the route is on, or while the paired camera is on.
-        if (!route && !cameraHere) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return START_NOT_STICKY
-        }
+        if (!route && !cameraWants(this)) { end(); return START_NOT_STICKY }
         val toCamera = camera?.locationToCamera == true
         val wantLocation = route || toCamera
         val bluetooth = paired && CameraLink.hasPermission(this)
-        createChannel()
         locationBlocked = false
         var locationOk = wantLocation
         var started = startForegroundWith(wantLocation, bluetooth)
@@ -76,7 +73,7 @@ class LocationService : Service(), LocationListener {
         if (!started) {
             // No permission at all, or not allowed to start from the background.
             if (route) Settings(this).update { it.copy(tracking = false) }
-            stopSelf()
+            end()
             return START_NOT_STICKY
         }
         val address = camera?.bleAddress.orEmpty()
@@ -128,6 +125,16 @@ class LocationService : Service(), LocationListener {
             Log.w("ShutterBuddy", "Foreground start (location=$location) refused: ${e.message}")
             false
         }
+    }
+
+    /**
+     * Nothing to do (any more). Android closes an app whose foreground service ends without
+     * ever having been one, so it becomes one first, of the type that needs no permission.
+     */
+    private fun end() {
+        startForegroundWith(location = false, bluetooth = true)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     /** Swiping the app away from recent apps closes it completely, the route included. */
@@ -244,6 +251,13 @@ class LocationService : Service(), LocationListener {
         /** The active camera is on, and the app should then be active too. */
         private fun isCameraHere(): Boolean = CameraStore.active?.let { it.paired && CameraPresence.isOn(it.bleAddress) } == true
 
+        /** The camera is on and the app may start with it. */
+        private fun cameraWants(context: Context): Boolean =
+            isCameraHere() && Settings(context).state.value.autoStart && CameraLink.hasPermission(context)
+
+        /** Asked to start, but not there yet: stopping it now would have Android close the app. */
+        @Volatile private var starting = false
+
         /** Location for the route needs permission; without it Android refuses the service altogether. */
         fun canRecord(context: Context): Boolean =
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -255,11 +269,16 @@ class LocationService : Service(), LocationListener {
         fun refresh(context: Context) {
             val s = Settings(context).state.value
             val route = s.tracking && canRecord(context)
-            val camera = isCameraHere() && s.autoStart && CameraLink.hasPermission(context)
+            val camera = cameraWants(context)
             if (s.tracking && !route) Settings(context).update { it.copy(tracking = false) }
             val intent = Intent(context, LocationService::class.java)
-            if (!route && !camera) { context.stopService(intent); return }
+            if (!route && !camera) {
+                if (!starting) context.stopService(intent) // otherwise it sees for itself that it can go
+                return
+            }
+            starting = true
             runCatching { context.startForegroundService(intent) }.onFailure {
+                starting = false
                 Log.w("ShutterBuddy", "Location service not started: ${it.message}")
                 if (route && !_running.value) Settings(context).update { it.copy(tracking = false) }
             }

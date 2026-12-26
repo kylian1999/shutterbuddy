@@ -91,6 +91,12 @@ class PtpCameraTest {
         assertTrue("the connection itself is fine", camera.alive)
     }
 
+    @Test fun aStretchOfDamagedFilesDoesNotHideTheRest() {
+        fake.fill(60); fake.refused += 120..145
+        val list = open().listFiles()
+        assertEquals(26, list.unread); assertEquals(34, list.files.size)
+    }
+
     @Test fun findsAFileBackUnderAnotherNumber() {
         fake.fill(3)
         val files = open().listFiles().files

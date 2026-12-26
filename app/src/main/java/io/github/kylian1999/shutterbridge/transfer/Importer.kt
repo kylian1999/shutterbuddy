@@ -28,6 +28,7 @@ import io.github.kylian1999.shutterbridge.geo.RandomAccess
 import io.github.kylian1999.shutterbridge.geo.Track
 import io.github.kylian1999.shutterbridge.geo.XmpSidecar
 import io.github.kylian1999.shutterbridge.tr
+import java.io.EOFException
 import java.io.FileDescriptor
 import java.io.IOException
 import java.net.SocketException
@@ -192,7 +193,8 @@ class Importer(context: Context) {
                 throw e
             } catch (e: IOException) {
                 if (isFull(e)) throw PhoneFullException()
-                val lost = !source.camera.alive || e is SocketException || e is SocketTimeoutException
+                // An older camera makes a connection per file: one can break off while the rest works.
+                val lost = !source.camera.alive || e is SocketException || e is SocketTimeoutException || e is EOFException
                 if (got - gotAtLastTry >= PROGRESS_RESETS_TRIES) tries = 0
                 gotAtLastTry = got
                 if (cancelled.get() || source.reconnect == null || !lost || ++tries > MAX_TRIES_WITHOUT_PROGRESS) throw e

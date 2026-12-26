@@ -37,6 +37,8 @@ data class CameraFile(
     val cached: Boolean = false,
     /** The camera gave no name for it; [name] comes from last time or was made up from the date. */
     val unnamed: Boolean = false,
+    /** From last time's list: how many readings with gaps it has not turned up in since. */
+    val missed: Int = 0,
 ) {
     /** Identifies a file across sessions, connections and time zones. */
     val key: String get() = "$name|$size|$cameraTime"

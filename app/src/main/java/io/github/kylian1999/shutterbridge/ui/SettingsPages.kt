@@ -215,6 +215,12 @@ private fun Feature(icon: androidx.compose.ui.graphics.vector.ImageVector, label
 @Composable
 fun AddCameraPage(vm: AppViewModel, onDone: () -> Unit) {
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.startAddCamera() }
+    // Also when you leave through the bar at the bottom: from then on changes are for the
+    // camera in use again. Turning the phone only draws the page anew.
+    val activity = androidx.activity.compose.LocalActivity.current
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { if (activity?.isChangingConfigurations != true) vm.cancelAddCamera() }
+    }
     val draft by vm.draft.collectAsStateWithLifecycle()
     var name by rememberSaveable { mutableStateOf("") }
     var ssid by rememberSaveable { mutableStateOf("") }
@@ -405,6 +411,9 @@ fun CreditsPage(onBack: () -> Unit) {
                     Text(license, color = Muted, fontSize = 12.sp)
                 }
             }
+        }
+        CreditCard(tr(R.string.credits_protocol_title)) {
+            Text(tr(R.string.credits_protocol), fontSize = 14.sp)
         }
         CreditCard(tr(R.string.credits_source)) {
             TextButton(onClick = { openUrl(context, Diagnostics.REPO_URL) }) { Text("github.com/kylian1999/shutterbuddy") }

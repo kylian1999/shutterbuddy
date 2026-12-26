@@ -444,10 +444,12 @@ object CameraSession {
         val status = withContext(Dispatchers.IO) { source.status() }
         if (connection !== conn) return
         CameraStore.report(conn.cameraId, status)
-        // A list with gaps is not the truth about the card: show what was there last time as
-        // well, and keep the better list for next time.
-        val files = if (listing.complete) listing.files else merged(before, listing.files)
-        if (listing.complete) withContext(Dispatchers.IO) { CardCache.save(app, conn.cameraId, listing.files) }
+        // A list with gaps is not the truth about the card: keep what was there last time as
+        // well. Not forever: a file that stays away a few times in a row was deleted, and the
+        // gap is something else on the card that the camera can never read.
+        val files = if (listing.complete) listing.files
+            else merged(before.map { it.copy(missed = it.missed + 1) }.filter { it.missed <= MAX_MISSED }, listing.files)
+        withContext(Dispatchers.IO) { CardCache.save(app, conn.cameraId, files) }
         if (connection !== conn) return
         val known = CameraStore.list.byId(conn.cameraId)
         _state.value = CameraState.Ready(
@@ -487,9 +489,9 @@ object CameraSession {
     fun newFiles(): List<CameraFile> {
         val ready = _state.value as? CameraState.Ready ?: return emptyList()
         if (ready.refreshing != null) return emptyList()
-        val have = imported.files.value
+        val have = imported.files.value.among(ready.files)
         val raw = settings.state.value.importRaw
-        return ready.files.filter { !it.cached && !it.unnamed && it !in have && (raw || it.kind != MediaKind.RAW) }
+        return ready.files.filter { !it.cached && !it.unnamed && it.key !in have && (raw || it.kind != MediaKind.RAW) }
     }
 
     // ---------- Thumbnails ----------
@@ -620,6 +622,8 @@ object CameraSession {
 
     fun dismissImportResult() { if (_import.value is ImportState.Done) _import.value = ImportState.Idle }
 
+    /** So many incomplete readings in a row a file from last time is still shown without turning up. */
+    private const val MAX_MISSED = 2
     private const val SHOW_EVERY_NS = 400_000_000L
     /** How long an import waits for the camera to come back on the cable, in seconds. */
     private const val USB_BACK_S = 60

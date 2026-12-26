@@ -71,6 +71,8 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
         private var unread = 0
         private var unknown = 0
         private var refusedInARow = 0
+        /** Something the camera did describe, to ask for again when it starts refusing. */
+        private var lastGood: Int? = null
         var found: CameraFile? = null
             private set
 
@@ -94,6 +96,7 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
                 val info = describe(handle)
                 if (info == null) { refused(); continue }
                 refusedInARow = 0
+                lastGood = handle
                 onProgress(++seen, files)
                 when {
                     info.isFolder -> if (depth < MAX_DEPTH) folder(storage, handle, depth + 1)
@@ -104,10 +107,16 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
             if (nameless.isNotEmpty()) name(storage, folder, nameless)
         }
 
-        /** One object the camera would not describe. Many in a row: it is switching off, or the card is gone. */
+        /**
+         * One object the camera would not describe. After many in a row, ask for one it did
+         * describe before: refused as well means it is switching off, or the card is gone.
+         * Otherwise its list has a stretch of files that are damaged or no longer exist.
+         */
         private fun refused() {
             unread++
-            if (++refusedInARow >= MAX_REFUSED) throw IOException(tr(R.string.err_card_reading_stopped))
+            if (++refusedInARow < MAX_REFUSED) return
+            refusedInARow = 0
+            if (lastGood?.let(::describe) == null) throw IOException(tr(R.string.err_card_reading_stopped))
         }
 
         /**

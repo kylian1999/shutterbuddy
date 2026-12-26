@@ -349,6 +349,8 @@
     <string name="credits_osm">Map data © OpenStreetMap contributors, available under the Open Database License (ODbL). Map tiles are served by the OpenStreetMap Foundation.</string>
     <string name="credits_osm_link">openstreetmap.org/copyright</string>
     <string name="credits_libs">Open-source software</string>
+    <string name="credits_protocol_title">Camera protocols</string>
+    <string name="credits_protocol">What is publicly known about how Sony cameras talk to a phone, thanks to libgphoto2, ImagingEdge4Linux, rocc, pysony and sony-pm-alt.</string>
     <string name="credits_source">Source code and issues</string>
     <string name="credits_trademark">Sony, Alpha and the camera model names are trademarks of Sony Group Corporation.</string>
     <string name="map_attribution" translatable="false">© OpenStreetMap contributors</string>

@@ -63,10 +63,16 @@ class ImportService : Service() {
             return START_NOT_STICKY
         }
         createChannels()
-        val running = CameraSession.importState.value as? ImportState.Running
-        if (running == null) { stopSelf(); return START_NOT_STICKY }
-        startForeground(NOTIFICATION_ID, progressNotification(running), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-        holdLocks()
+        // Android closes the app when this call does not come, so it goes first, also when the
+        // import is over by now (a full phone is noticed before the first byte).
+        val state = CameraSession.importState.value
+        startForeground(NOTIFICATION_ID, progressNotification(state as? ImportState.Running ?: ImportState.Running(null, 0)),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        when (state) {
+            is ImportState.Running -> holdLocks()
+            is ImportState.Done -> { finish(state); return START_NOT_STICKY }
+            ImportState.Idle -> { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
+        }
         if (!started) {
             started = true
             scope.launch {
