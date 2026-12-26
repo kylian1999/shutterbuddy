@@ -464,7 +464,7 @@ object CameraSession {
 
     private fun report(listing: CardListing, before: Int) {
         Log.i(TAG, "Card read: ${listing.files.size} files ($before from last time), ${listing.unnamed} without a name, ${listing.unread} not described")
-        if (listing.complete) updateCard()
+        updateCard()
     }
 
     /** Brings "12 new" on the home screen and the widget up to date. */

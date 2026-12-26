@@ -185,6 +185,7 @@
     <string name="seen_today">Last seen today at %1$s</string>
     <string name="seen_via">" via %1$s"</string>
     <string name="seen_yesterday">Last seen yesterday at %1$s</string>
+    <string name="select" formatted="false">Select</string>
     <string name="select_all" formatted="false">Select all</string>
     <string name="selected" formatted="false">Selected</string>
     <string name="selection_clear" formatted="false">Clear selection</string>
@@ -522,11 +523,11 @@
         <item quantity="other">%1$d files not copied yet</item>
     </plurals>
     <plurals name="card_unread">
-        <item quantity="one">The camera could not describe %1$d file. Files from last time that it did not confirm are dimmed. Refresh to try again.</item>
-        <item quantity="other">The camera could not describe %1$d files. Files from last time that it did not confirm are dimmed. Refresh to try again.</item>
+        <item quantity="one">The camera would not read %1$d file. Refresh to try again.</item>
+        <item quantity="other">The camera would not read %1$d files. Refresh to try again.</item>
     </plurals>
     <plurals name="card_unnamed">
-        <item quantity="one">The camera gave no name for %1$d file. It got one from its date; select it yourself to import it.</item>
-        <item quantity="other">The camera gave no name for %1$d files. They got one from their date; select them yourself to import them.</item>
+        <item quantity="one">%1$d file came without a name and is not in the count of new files.</item>
+        <item quantity="other">%1$d files came without a name and are not in the count of new files.</item>
     </plurals>
 </resources>

@@ -12,10 +12,11 @@ import java.util.TimeZone
 import kotlin.math.abs
 
 
+/** In thousands, as on the card itself and in Android's own screens: a 64 GB card is 64 GB. */
 fun formatBytes(bytes: Long): String = when {
-    bytes >= 1L shl 30 -> String.format(Locale.getDefault(), "%.1f GB", bytes / (1L shl 30).toDouble())
-    bytes >= 1L shl 20 -> String.format(Locale.getDefault(), "%.0f MB", bytes / (1L shl 20).toDouble())
-    else -> String.format(Locale.getDefault(), "%.0f kB", bytes / 1024.0)
+    bytes >= 1_000_000_000 -> String.format(Locale.getDefault(), "%.1f GB", bytes / 1e9)
+    bytes >= 1_000_000 -> String.format(Locale.getDefault(), "%.0f MB", bytes / 1e6)
+    else -> String.format(Locale.getDefault(), "%.0f kB", bytes / 1e3)
 }
 
 fun formatDuration(seconds: Long): String = when {

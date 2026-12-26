@@ -21,6 +21,7 @@ class FakePtpCamera(
     val model: String = "ZV-E10",
     val serial: String = "00000000000000003282933003712340",
     port: Int = 0,
+    host: String = "127.0.0.1",
 ) : Closeable {
     class Item(
         val handle: Int, val parent: Int, val name: String, val data: ByteArray? = null,
@@ -60,6 +61,7 @@ class FakePtpCamera(
 
     @Volatile var settings: () -> ByteArray = { ByteArray(8) }
     @Volatile var picture: ByteArray = ByteArray(0)
+    @Volatile var thumb: (Item) -> ByteArray = { byteArrayOf(1, 2, 3) }
     /** What was pressed (true) and released (false), and what was set. */
     val buttons = CopyOnWriteArrayList<Pair<Int, Boolean>>()
     val sets = CopyOnWriteArrayList<Pair<Int, ByteArray>>()
@@ -69,7 +71,7 @@ class FakePtpCamera(
     @Volatile var functions = CopyOnWriteArrayList<Int>()
     private val sentBytes = java.util.concurrent.atomic.AtomicLong()
     private val open = CopyOnWriteArrayList<Socket>()
-    private val server = bind(port)
+    private val server = bind(host, port)
     val port: Int get() = server.localPort
     /** How many command connections are open right now. */
     val connections: Int get() = open.count { !it.isClosed }
@@ -159,7 +161,7 @@ class FakePtpCamera(
                     val item = items.firstOrNull { it.handle == p[0] }
                     if (item != null && p[1] == 0xDC07 && tellsNameByProperty) data(string(item.name)) else respond(0x2002)
                 }
-                0x100A -> items.firstOrNull { it.handle == p[0] }?.let { data(byteArrayOf(1, 2, 3)) } ?: respond(0x2009)
+                0x100A -> items.firstOrNull { it.handle == p[0] }?.let { data(thumb(it)) } ?: respond(0x2009)
                 0x9211 -> {
                     val bytes = items.firstOrNull { it.handle == p[0] }?.data
                     val from = (p[1].toLong() and 0xFFFFFFFFL) or (p[2].toLong() shl 32)
@@ -203,11 +205,11 @@ class FakePtpCamera(
 
     companion object {
         /** A camera that was just switched off can hold on to its port for a moment. */
-        private fun bind(port: Int): ServerSocket {
+        private fun bind(host: String, port: Int): ServerSocket {
             repeat(100) {
-                try { return ServerSocket(port, 10, InetAddress.getByName("127.0.0.1")) } catch (e: java.net.BindException) { Thread.sleep(20) }
+                try { return ServerSocket(port, 10, InetAddress.getByName(host)) } catch (e: java.net.BindException) { Thread.sleep(20) }
             }
-            return ServerSocket(port, 10, InetAddress.getByName("127.0.0.1"))
+            return ServerSocket(port, 10, InetAddress.getByName(host))
         }
 
         const val CARD = 0x00010001

@@ -9,13 +9,14 @@ import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.kylian1999.shutterbridge.camera.CameraClock
 import io.github.kylian1999.shutterbridge.camera.CameraFile
 import io.github.kylian1999.shutterbridge.camera.FileSource
 import io.github.kylian1999.shutterbridge.camera.MediaKind
 import io.github.kylian1999.shutterbridge.data.AppSettings
-import io.github.kylian1999.shutterbridge.data.ImportedStore
 import io.github.kylian1999.shutterbridge.geo.Fix
 import io.github.kylian1999.shutterbridge.geo.Track
+import io.github.kylian1999.shutterbridge.transfer.ImportJob
 import io.github.kylian1999.shutterbridge.transfer.Importer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -36,7 +37,7 @@ class ImporterTest {
     private val resolver = ctx.contentResolver
 
     private class LocalSource(val files: Map<Int, File>) : FileSource {
-        override fun download(file: CameraFile, target: ParcelFileDescriptor, cancelled: AtomicBoolean, onProgress: (Long) -> Unit) {
+        override fun download(file: CameraFile, target: ParcelFileDescriptor, cancelled: AtomicBoolean, startAt: Long, onProgress: (Long) -> Unit) {
             FileOutputStream(target.fileDescriptor).use { out -> files.getValue(file.handle).inputStream().use { it.copyTo(out) } }
             onProgress(file.size)
         }
@@ -58,17 +59,17 @@ class ImporterTest {
         val mp4 = File(dir, "src.mp4").apply { testCtx.assets.open("clip.mp4").use { i -> outputStream().use { i.copyTo(it) } } }
 
         val files = listOf(
-            CameraFile(1, "T$id.JPG", jpg.length(), 0, MediaKind.PHOTO, null),
-            CameraFile(2, "T$id.ARW", raw.length(), 0, MediaKind.RAW, null),
-            CameraFile(3, "C$id.MP4", mp4.length(), shotMs + 60_000, MediaKind.VIDEO, null),
+            CameraFile(1, "T$id.JPG", jpg.length(), 0, MediaKind.PHOTO),
+            CameraFile(2, "T$id.ARW", raw.length(), 0, MediaKind.RAW),
+            CameraFile(3, "C$id.MP4", mp4.length(), CameraClock.fromPhoneMillis(shotMs + 60_000), MediaKind.VIDEO),
         )
         val track = Track(listOf(
             Fix(shotMs - 120_000, 52.0, 4.0, 1.0, 5f),
             Fix(shotMs + 120_000, 52.2, 4.2, 3.0, 5f),
         ))
         val result = Importer(ctx).importAll(
-            LocalSource(mapOf(1 to jpg, 2 to raw, 3 to mp4)), files, AppSettings(), track,
-            ImportedStore(ctx), AtomicBoolean(false),
+            LocalSource(mapOf(1 to jpg, 2 to raw, 3 to mp4)), ImportJob(files, "ZV-E10", AppSettings(), track = track),
+            AtomicBoolean(false), onImported = {},
         ) {}
 
         assertEquals(result.failed.toString(), emptyList<String>(), result.failed)

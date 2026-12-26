@@ -271,10 +271,15 @@ internal fun Step(n: Int, text: String) {
 
 /** What the camera kept to itself about the card, so files are never missing without a word. */
 @Composable
-private fun CardNotes(ready: CameraState.Ready) {
-    val unnamed = ready.files.count { it.unnamed && !it.cached }
-    if (ready.unread > 0) Text(trp(R.plurals.card_unread, ready.unread), color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
-    if (unnamed > 0) Text(trp(R.plurals.card_unnamed, unnamed), color = Muted, fontSize = 13.sp)
+private fun CardNotes(ready: CameraState.Ready, unnamed: List<CameraFile>, onSelect: (List<CameraFile>) -> Unit) {
+    if (ready.unread > 0) Text(
+        trp(R.plurals.card_unread, ready.unread), Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+        color = MaterialTheme.colorScheme.error, fontSize = 13.sp, lineHeight = 17.sp,
+    )
+    if (unnamed.isNotEmpty()) Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(trp(R.plurals.card_unnamed, unnamed.size), Modifier.weight(1f), color = Muted, fontSize = 13.sp, lineHeight = 17.sp)
+        TextButton(onClick = { onSelect(unnamed) }) { Text(tr(R.string.select)) }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -310,12 +315,15 @@ private fun Gallery(vm: AppViewModel, ready: CameraState.Ready) {
                     CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(6.dp))
                     Text(tr(R.string.card_refreshing, ready.refreshing), color = Accent, fontSize = 13.sp)
-                } else CardNotes(ready)
+                }
             }
             IconButton(onClick = vm::reload, enabled = ready.refreshing == null && importing !is ImportState.Running) {
                 Icon(Icons.Outlined.Refresh, tr(R.string.refresh))
             }
             if (ready.viaWifi) IconButton(onClick = vm::disconnectWifi) { Icon(Icons.Outlined.WifiOff, tr(R.string.wifi_disconnect)) }
+        }
+        if (ready.refreshing == null) {
+            CardNotes(ready, remember(ready.files, have) { ready.files.filter { it.unnamed && !it.cached && it !in have } }, vm::selectAll)
         }
     }
     val chip = @Composable { f: Filter ->

@@ -184,6 +184,7 @@
     <string name="seen_today">Laatst gezien vandaag om %1$s</string>
     <string name="seen_via">" via %1$s"</string>
     <string name="seen_yesterday">Laatst gezien gisteren om %1$s</string>
+    <string name="select" formatted="false">Selecteer</string>
     <string name="select_all" formatted="false">Selecteer alles</string>
     <string name="selected" formatted="false">Geselecteerd</string>
     <string name="selection_clear" formatted="false">Selectie wissen</string>
@@ -520,11 +521,11 @@
         <item quantity="other">%1$d bestanden nog niet gekopieerd</item>
     </plurals>
     <plurals name="card_unread">
-        <item quantity="one">De camera kon %1$d bestand niet beschrijven. Bestanden van de vorige keer die hij niet bevestigde, zijn gedimd. Vernieuw om het opnieuw te proberen.</item>
-        <item quantity="other">De camera kon %1$d bestanden niet beschrijven. Bestanden van de vorige keer die hij niet bevestigde, zijn gedimd. Vernieuw om het opnieuw te proberen.</item>
+        <item quantity="one">De camera kon %1$d bestand niet lezen. Vernieuw om het opnieuw te proberen.</item>
+        <item quantity="other">De camera kon %1$d bestanden niet lezen. Vernieuw om het opnieuw te proberen.</item>
     </plurals>
     <plurals name="card_unnamed">
-        <item quantity="one">De camera gaf voor %1$d bestand geen naam door. Het heeft een naam op datum gekregen; selecteer het zelf om het te importeren.</item>
-        <item quantity="other">De camera gaf voor %1$d bestanden geen naam door. Ze hebben een naam op datum gekregen; selecteer ze zelf om ze te importeren.</item>
+        <item quantity="one">%1$d bestand kwam zonder naam binnen en telt niet mee als nieuw.</item>
+        <item quantity="other">%1$d bestanden kwamen zonder naam binnen en tellen niet mee als nieuw.</item>
     </plurals>
 </resources>

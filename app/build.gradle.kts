@@ -36,7 +36,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
-    testOptions { unitTests.isIncludeAndroidResources = true; unitTests.all { it.maxParallelForks = 2 } }
+    testOptions { unitTests.isIncludeAndroidResources = true; unitTests.all { it.maxParallelForks = 2; it.jvmArgs("--add-opens=java.base/java.io=ALL-UNNAMED") } }
 }
 
 dependencies {

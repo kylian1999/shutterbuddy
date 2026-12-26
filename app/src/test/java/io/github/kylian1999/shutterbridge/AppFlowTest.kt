@@ -1,17 +1,7 @@
 package io.github.kylian1999.shutterbridge
 
-import android.app.Application
-import android.net.ConnectivityManager
-import android.net.LinkProperties
-import android.os.Looper
-import androidx.test.core.app.ApplicationProvider
-import io.github.kylian1999.shutterbridge.camera.AndroidWifi
-import io.github.kylian1999.shutterbridge.data.CameraProfile
 import io.github.kylian1999.shutterbridge.data.CameraStore
-import io.github.kylian1999.shutterbridge.data.ImportedStore
-import io.github.kylian1999.shutterbridge.data.Settings
-import io.github.kylian1999.shutterbridge.fake.FakeMedia
-import io.github.kylian1999.shutterbridge.fake.FakePtpCamera
+import io.github.kylian1999.shutterbridge.fake.FakePhone
 import io.github.kylian1999.shutterbridge.ui.AppViewModel
 import io.github.kylian1999.shutterbridge.ui.CameraSession
 import io.github.kylian1999.shutterbridge.ui.CameraState
@@ -24,96 +14,28 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
-import org.robolectric.shadows.ShadowNetwork
-import java.net.Inet4Address
-import java.net.InetAddress
-import java.time.Duration
 
 /**
  * The whole app but its screens, against a fake camera: the real connection code, card
  * reading, importer and remote control, with the test playing Android's Wi-Fi.
  */
 @RunWith(RobolectricTestRunner::class)
-class AppFlowTest {
-    private lateinit var app: Application
-    private lateinit var media: FakeMedia
+class AppFlowTest : FakePhone() {
     private lateinit var vm: AppViewModel
-    private lateinit var fake: FakePtpCamera
-    private val wifi by lazy { app.getSystemService(ConnectivityManager::class.java) }
-    private val answered = HashSet<ConnectivityManager.NetworkCallback>()
-    private var requests = 0
-    /** Whether "Android" finds the camera's network. */
-    private var inRange = true
-    /** Out of range: whether "Android" has given up looking, or is still at it. */
-    private var gone = false
 
-    @Before fun start() {
-        app = ApplicationProvider.getApplicationContext()
-        // Objects that live as long as the app: a new test is a new start.
-        forget(CameraSession, "app"); forget(AndroidWifi::class.java, "wifi"); forget(AndroidWifi::class.java, "network")
-        forget(ImportedStore::class.java, "shared"); forget(Settings::class.java, "shared")
-        CameraStore.init(app)
-        media = Robolectric.setupContentProvider(FakeMedia::class.java, "media")
-        fake = FakePtpCamera(port = 15740)
-        fake.picture = "jpeg".toByteArray()
-        fake.settings = { FakePtpCamera.settings(*(0 until 12).map { FakePtpCamera.setting(0xD300 + it, 1) }.toTypedArray()) }
-        CameraStore.add(CameraProfile("", wifiSsid = "DIRECT-aa:ZV-E10", wifiPassword = "password"))
-        vm = AppViewModel(app)
-    }
-
-    @After fun stop() {
-        CameraSession.cancelImport(); CameraSession.disconnect(); vm.remote.disconnect()
-        waitFor("everything to end") { !CameraSession.busy && !vm.remote.active }
-        CameraSession.dismissImportResult()
-        fake.close()
-    }
-
-    private fun forget(where: Any, field: String) {
-        val type = where as? Class<*> ?: where.javaClass
-        type.getDeclaredField(field).apply { isAccessible = true; set(null, null) }
-    }
-
-    /** Android's part: grants every new network request while the camera is in range. */
-    private fun android() {
-        for (callback in shadowOf(wifi).networkCallbacks.toList()) {
-            if (!inRange) { if (gone) callback.onUnavailable(); continue }
-            if (!answered.add(callback)) continue
-            requests++
-            val network = ShadowNetwork.newInstance(100 + requests)
-            callback.onAvailable(network)
-            callback.onLinkPropertiesChanged(network, LinkProperties().apply { dhcpServerAddress = InetAddress.getByName("127.0.0.1") as Inet4Address })
-        }
-    }
-
-    private fun loseNetwork() {
-        fake.dropAll()
-        shadowOf(wifi).networkCallbacks.filter { it in answered }.forEach { it.onLost(ShadowNetwork.newInstance(100)) }
-    }
-
-    private fun waitFor(what: String, seconds: Int = 15, done: () -> Boolean) {
-        val until = System.nanoTime() + seconds * 1_000_000_000L
-        while (true) {
-            android()
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(20)) // waiting goes faster than in real life
-            if (done()) return
-            if (System.nanoTime() > until) fail("waited for $what; camera ${vm.cameraState.value.toString().take(200)}, remote ${vm.remote.state.value}, import ${vm.importState.value}")
-            Thread.sleep(2)
-        }
-    }
+    @Before fun open() { vm = AppViewModel(app) }
+    @After fun close() = letGo(vm)
 
     private val ready get() = (vm.cameraState.value as? CameraState.Ready)?.takeIf { it.refreshing == null }
     private val done get() = (vm.importState.value as? ImportState.Done)?.result
     private val live get() = (vm.remote.state.value as? RemoteState.Live)?.takeIf { !it.reconnecting }
     private fun disconnect() {
         vm.disconnect()
-        waitFor("the camera and its network to be let go") { !CameraSession.busy && shadowOf(wifi).networkCallbacks.isEmpty() }
+        waitFor("the camera and its network to be let go") { !CameraSession.busy && networkRequests == 0 }
     }
     private fun connect() { vm.connectWifi(); waitFor("the card") { ready != null } }
     private val saved get() = media.entries.values.filter { !it.pending }.associate { it.name to it.file.readBytes() }
@@ -143,15 +65,15 @@ class AppFlowTest {
         inRange = false
         repeat(3) {
             vm.connectWifi()
-            waitFor("the request to Android") { shadowOf(wifi).networkCallbacks.size == 1 }
+            waitFor("the request to Android") { networkRequests == 1 }
             vm.disconnect()
-            waitFor("the end") { !CameraSession.busy && shadowOf(wifi).networkCallbacks.isEmpty() }
+            waitFor("the end") { !CameraSession.busy && networkRequests == 0 }
             assertEquals(CameraState.NoCamera, vm.cameraState.value)
         }
         vm.connectRemote()
-        waitFor("the request for the remote") { shadowOf(wifi).networkCallbacks.size == 1 }
+        waitFor("the request for the remote") { networkRequests == 1 }
         vm.remote.disconnect()
-        waitFor("the end of it") { !vm.remote.active && shadowOf(wifi).networkCallbacks.isEmpty() }
+        waitFor("the end of it") { !vm.remote.active && networkRequests == 0 }
         inRange = true
         vm.connectRemote()
         waitFor("live view") { live != null && vm.remote.frame.value != null }
@@ -165,7 +87,7 @@ class AppFlowTest {
         vm.connectWifi()
         waitFor("the camera to be asked") { 0x1001 in fake.requests }
         vm.disconnect()
-        waitFor("the end", seconds = 3) { !CameraSession.busy && shadowOf(wifi).networkCallbacks.isEmpty() }
+        waitFor("the end", seconds = 3) { !CameraSession.busy && networkRequests == 0 }
         fake.silentOn -= 0x1001
         connect()
     }
@@ -216,9 +138,9 @@ class AppFlowTest {
         assertNotNull(done!!.stoppedBecause); assertTrue(done!!.notTried > 0); assertTrue(copied > done!!.imported)
         assertEquals("nothing half on the phone", 0, media.entries.values.count { it.pending })
         waitFor("the message") { vm.cameraState.value is CameraState.Failed }
-        assertEquals(0, shadowOf(wifi).networkCallbacks.size)
+        assertEquals(0, networkRequests)
         inRange = true
-        fake = FakePtpCamera(port = 15740).apply { fill(6, size = 1000) }
+        fake = camera().apply { fill(6, size = 1000) }
         connect()
     }
 
@@ -260,6 +182,7 @@ class AppFlowTest {
             assertEquals("DSC00007.JPG", it.files.single { f -> f.unnamed }.name)
         }
         assertEquals("only what the camera can give right now", 27, vm.newFiles().size)
+        CameraStore.active!!.let { assertEquals(30, it.cardFiles); assertEquals(27, it.newFiles) }
         disconnect()
         fake.refused.clear(); fake.nameless.clear()
         connect()
@@ -270,7 +193,7 @@ class AppFlowTest {
         fake.fill(40); fake.shutsDownAfter = 15
         vm.connectWifi()
         waitFor("the message") { vm.cameraState.value is CameraState.Failed }
-        waitFor("nothing left behind") { !CameraSession.busy && shadowOf(wifi).networkCallbacks.isEmpty() }
+        waitFor("nothing left behind") { !CameraSession.busy && networkRequests == 0 }
         fake.shutsDownAfter = Int.MAX_VALUE
         connect()
         assertEquals(40, ready!!.files.size)
@@ -279,7 +202,7 @@ class AppFlowTest {
     @Test fun anotherCameraGetsItsOwnPlace() {
         fake.fill(1); connect(); disconnect()
         val first = CameraStore.active!!.id
-        fake.close(); fake = FakePtpCamera("ILCE-6400", "77777777", 15740).apply { fill(3) }
+        fake.close(); fake = camera("ILCE-6400", "77777777").apply { fill(3) }
         vm.startAddCamera()
         assertTrue(vm.finishAddCamera("Tweede", "DIRECT-bb:ILCE-6400", "password"))
         connect()
