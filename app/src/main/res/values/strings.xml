@@ -512,4 +512,6 @@
     <string name="remote_notif_movie_stop">Stop movie</string>
     <string name="remote_notif_photo_sent">Photo taken at %1$s</string>
     <string name="remote_notif_movie_sent">Movie button pressed at %1$s</string>
+    <string name="err_vpn_blocks">Your VPN blocks the connection to the camera. Turn the VPN off while you use the camera, or exclude ShutterBuddy in your VPN app (often called split tunneling or excluded apps). The Android setting is under Settings → Network &amp; internet → VPN: \"Block connections without VPN\".</string>
+    <string name="err_network_blocked">Android doesn\'t let ShutterBuddy use the camera\'s Wi-Fi network. This usually comes from a VPN with \"Block connections without VPN\" on, or from a work profile or device policy. Turn that off and try again.</string>
 </resources>

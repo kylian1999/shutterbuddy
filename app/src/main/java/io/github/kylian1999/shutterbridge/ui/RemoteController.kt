@@ -64,7 +64,12 @@ class RemoteController(private val app: Application, private val scope: Coroutin
                     var last: Exception? = null
                     repeat(3) { attempt ->
                         try { return@withContext RemoteCamera.open(link.network.socketFactory, link.cameraAddress) }
-                        catch (e: Exception) { Log.w(TAG, "Remote open failed (attempt ${attempt + 1})", e); last = e; Thread.sleep(1000L * (attempt + 1)) }
+                        catch (e: Exception) {
+                            Log.w(TAG, "Remote open failed (attempt ${attempt + 1})", e)
+                            wifi.blocked(e)?.let { throw it } // a VPN or policy: trying again won't help
+                            last = e
+                            Thread.sleep(1000L * (attempt + 1))
+                        }
                     }
                     throw last!!
                 }

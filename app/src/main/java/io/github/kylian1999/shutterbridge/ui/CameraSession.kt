@@ -206,6 +206,7 @@ object CameraSession {
                             return@withContext WifiCamera.open(link.network.socketFactory, link.cameraAddress)
                         } catch (e: Exception) {
                             Log.w(TAG, "Wi-Fi camera open failed (attempt ${attempt + 1})", e)
+                            wifi.blocked(e)?.let { throw it } // a VPN or policy: trying again won't help
                             last = e
                             Thread.sleep(1000L * (attempt + 1))
                         }

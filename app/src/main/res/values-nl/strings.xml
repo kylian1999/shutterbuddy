@@ -510,4 +510,6 @@
     <string name="remote_notif_movie_stop">Film stoppen</string>
     <string name="remote_notif_photo_sent">Foto gemaakt om %1$s</string>
     <string name="remote_notif_movie_sent">Filmknop ingedrukt om %1$s</string>
+    <string name="err_vpn_blocks">Je VPN blokkeert de verbinding met de camera. Zet de VPN uit zolang je de camera gebruikt, of zet ShutterBuddy bij de uitgezonderde apps in je VPN-app (vaak \"split tunneling\" genoemd). De Android-instelling staat onder Instellingen → Netwerk en internet → VPN: \"Verbindingen zonder VPN blokkeren\".</string>
+    <string name="err_network_blocked">Android staat niet toe dat ShutterBuddy het wifinetwerk van de camera gebruikt. Meestal komt dat door een VPN met \"Verbindingen zonder VPN blokkeren\" aan, of door een werkprofiel of apparaatbeleid. Zet dat uit en probeer het opnieuw.</string>
 </resources>
