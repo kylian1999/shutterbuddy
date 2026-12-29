@@ -31,6 +31,8 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
 
     /** The cards in the camera: a camera with two slots has two. */
     private var storages = IntArray(0)
+    /** The app itself is ending the connection. */
+    @Volatile private var leaving = false
 
     private fun showCard(report: MutableList<String>) {
         if (!ptp.operation(SET_CONTENTS_TRANSFER_MODE, 2, 1, 0).ok) throw IOException(tr(R.string.err_card_not_released))
@@ -70,6 +72,14 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
         private var seen = 0
         private var unread = 0
         private val unknown = ArrayList<Pair<Int, PtpData.ObjectInfo>>()
+        /** Files that were deleted, but that the camera's own database still lists. */
+        private var gone = 0
+        /** In how many folders asking again about such a file changed nothing. */
+        private var goneConfirmed = 0
+        /** What the camera told about the whole card at once, by handle. */
+        private var described: Map<Int, PtpData.ObjectInfo> = emptyMap()
+        private val comparedPerType = HashMap<Int, Int>()
+        private val camera = identity.body ?: identity.model
         private var refusedInARow = 0
         /** Something the camera did describe, to ask for again when it starts refusing. */
         private var lastGood: Int? = null
@@ -77,14 +87,64 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
             private set
 
         fun read(): CardListing {
+            // To find one file, asking until it turns up is quicker.
+            if (lookingFor == null) described = wholeCard()
             for (storage in storages) folder(storage, ROOT, 0)
             val unnamed = files.count { it.unnamed }
-            if (unnamed + unread + unknown.size > 0) {
-                Log.w(TAG, "Card: ${files.size} files, $unnamed without a name, $unread not described by the camera, ${unknown.size} without a name or known type")
+            if (unnamed + unread + unknown.size + gone > 0) {
+                Log.w(TAG, "Card: ${files.size} files, $unnamed without a name, $unread not described by the camera, ${unknown.size} without a name or known type, $gone deleted but still listed")
             }
             if (unknown.isNotEmpty()) describeUnknown()
-            if (lookingFor == null && Log.isLoggable(PROBE, Log.DEBUG)) probe()
             return CardListing(files.sortedByDescending { it.cameraTime }, unread, unknown.size)
+        }
+
+        /**
+         * Asks for everything on the card in one go, which saves a request per file. The folders
+         * are still walked afterwards: what this answer leaves out is asked for on its own, so
+         * it can make the reading quicker but never the list shorter.
+         */
+        private fun wholeCard(): Map<Int, PtpData.ObjectInfo> {
+            if (!session.lists(GET_OBJECT_PROP_LIST) || camera in slowOnly) return emptyMap()
+            val started = SystemClock.elapsedRealtime()
+            val timeout = ptp.readTimeoutMs
+            // Taken off again when it answers. If not, the connection is lost, and the next one
+            // reads file by file.
+            slowOnly += camera
+            val result = try {
+                ptp.readTimeoutMs = wholeCardTimeoutMs
+                ptp.operation(GET_OBJECT_PROP_LIST, ALL, 0, ALL, 0, 0)
+            } catch (e: IOException) {
+                // Cancelled in the app: that says nothing about the camera.
+                if (leaving) slowOnly -= camera
+                throw e
+            } finally {
+                ptp.readTimeoutMs = timeout
+            }
+            val all = if (result.ok) PtpData.objectPropList(result.data) else null
+            Log.i(TAG, "Whole card at once: %04X, %d objects in %d ms".format(result.code, all?.size ?: 0, SystemClock.elapsedRealtime() - started))
+            if (all.isNullOrEmpty()) return emptyMap()
+            slowOnly -= camera
+            return all
+        }
+
+        /**
+         * One object, from the answer about the whole card if it is in there. Name, size and date
+         * are how a file is recognised as imported, so both ways of asking have to give exactly
+         * the same: the first few files of every type are asked for on their own to compare.
+         */
+        private fun lookUp(handle: Int): PtpData.ObjectInfo? {
+            val quick = described[handle] ?: return describe(handle)
+            if (quick.isFolder || quick.name.isEmpty()) return quick
+            val compared = (comparedPerType[quick.format] ?: 0) + 1
+            if (compared > COMPARE_PER_TYPE) return quick
+            comparedPerType[quick.format] = compared
+            val own = describe(handle) ?: return null
+            val size = own.size == quick.size || own.size == UNKNOWN_SIZE
+            if (size && own.cameraTime == quick.cameraTime && own.name == quick.name) return own
+            Log.w(TAG, "The camera describes type %04X differently when asked for the whole card: reading file by file".format(quick.format))
+            described = emptyMap()
+            slowOnly += camera
+            return own
         }
 
         private fun folder(storage: Int, folder: Int, depth: Int) {
@@ -95,13 +155,14 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
             for (handle in children.reversed()) {
                 if (found != null) return
                 if (!visited.add(handle)) continue
-                val info = describe(handle)
+                val info = lookUp(handle)
                 if (info == null) { refused(); continue }
                 refusedInARow = 0
                 lastGood = handle
                 onProgress(++seen, files)
                 when {
                     info.isFolder -> if (depth < MAX_DEPTH) folder(storage, handle, depth + 1)
+                    isGone(info) && goneConfirmed >= CONFIRM_GONE -> gone++
                     info.name.isEmpty() -> nameless += handle to info
                     else -> add(handle, info, info.name)
                 }
@@ -118,51 +179,6 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
                 Log.w(TAG, "Unknown type 0x%04X: %d, of which %d empty and %d without a date; numbers end in %s".format(
                     format, group.size, group.count { it.second.size == 0L }, group.count { it.second.cameraTime <= 0 },
                     group.groupingBy { it.first and 0xF }.eachCount().entries.joinToString { "%X (%d×)".format(it.key, it.value) }))
-            }
-        }
-
-        /**
-         * Tries out what this camera can do, for the log only. Runs only when asked for with
-         * "adb shell setprop log.tag.$PROBE DEBUG": a camera may stop answering altogether when
-         * it is asked for something it does not have. What was tried is not tried again the
-         * next time the card is read, so the rest still gets its turn after such a stop.
-         */
-        private fun probe() {
-            fun ask(what: String, code: Int, vararg params: Int) {
-                val step = "$what (%04X %s)".format(code, params.joinToString(",") { "%X".format(it) })
-                if (!probed.add(step)) return
-                Log.d(PROBE, "$step…")
-                val started = SystemClock.elapsedRealtime()
-                val r = ptp.operation(code, *params)
-                Log.d(PROBE, "$step: %04X, %d bytes in %d ms: %s".format(
-                    r.code, r.data.size, SystemClock.elapsedRealtime() - started, r.data.take(160).joinToString("") { "%02x".format(it) }))
-            }
-            val strange = unknown.groupBy { it.first and 0xF }.values.flatMap { setOf(it.first().first, it.last().first) }
-            val timeout = ptp.readTimeoutMs
-            try {
-                ptp.readTimeoutMs = PROBE_TIMEOUT_MS
-                for (handle in strange) {
-                    ask("info", GET_OBJECT_INFO, handle)
-                    ask("type", GET_OBJECT_PROP_VALUE, handle, PROP_OBJECT_FORMAT)
-                    ask("size", GET_OBJECT_PROP_VALUE, handle, PROP_OBJECT_SIZE)
-                    ask("name", GET_OBJECT_PROP_VALUE, handle, PROP_OBJECT_FILE_NAME)
-                }
-                // Can it describe a whole folder at once? One of files with a name, and a strange one.
-                files.firstOrNull()?.let { ask("one file at once", GET_OBJECT_PROP_LIST, it.handle, 0, ALL, 0, 0) }
-                val folders = listOfNotNull(files.firstOrNull()?.handle, strange.firstOrNull()).mapNotNull { describe(it)?.parent }.distinct()
-                for (folder in folders) {
-                    storages.firstOrNull()?.let { handles(it, folder) }
-                    ask("names in a folder", GET_OBJECT_PROP_LIST, folder, 0, PROP_OBJECT_FILE_NAME, 0, 1)
-                    ask("everything in a folder", GET_OBJECT_PROP_LIST, folder, 0, ALL, 0, 1)
-                }
-                ask("names on the card", GET_OBJECT_PROP_LIST, ALL, 0, PROP_OBJECT_FILE_NAME, 0, 0)
-                for (handle in strange) ask("thumbnail", GET_THUMB, handle)
-                for (handle in strange) ask("first bytes", GET_PARTIAL_LARGE_OBJECT, handle, 0, 0, 32)
-                Log.d(PROBE, "Done")
-            } catch (e: IOException) {
-                Log.w(PROBE, "The camera stopped answering: ${e.message}")
-            } finally {
-                ptp.readTimeoutMs = timeout
             }
         }
 
@@ -187,22 +203,29 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
         private fun name(storage: Int, folder: Int, nameless: List<Pair<Int, PtpData.ObjectInfo>>) {
             handles(storage, folder)
             val first = nameless.first().first
-            val ask: ((Int) -> String?)? = listOf<(Int) -> String?>(
-                { handle -> describe(handle)?.name },
-                { handle -> nameProperty(handle) },
-            ).firstOrNull { !it(first).isNullOrEmpty() }
-            for ((handle, info) in nameless) {
-                val name = ask?.invoke(handle)
+            val again = !describe(first)?.name.isNullOrEmpty()
+            val property = !again && !nameProperty(first).isNullOrEmpty()
+            if (!again && !property && isGone(nameless.first().second)) goneConfirmed++
+            for ((handle, before) in nameless) {
+                // What came without a name may have come without a size or date as well.
+                val info = (if (again) describe(handle) else null) ?: before
+                val name = if (property) nameProperty(handle) else info.name
                 if (!name.isNullOrEmpty()) add(handle, info, name) else addUnnamed(handle, info)
             }
         }
+
+        /** No name, no size and no date: nothing is left of it. A ZV-E10 answers "no such file" when asked for its bytes. */
+        private fun isGone(info: PtpData.ObjectInfo) = info.name.isEmpty() && info.size == 0L && info.cameraTime <= 0
 
         private fun addUnnamed(handle: Int, info: PtpData.ObjectInfo) {
             val before = names[info.size to info.cameraTime]?.singleOrNull()
             val extension = PtpData.extensionOf(info.format)
             val name = before?.name
                 ?: if (extension == null || info.cameraTime <= 0) null else madeUpName(info.cameraTime, extension)
-            if (name == null) { unknown += handle to info; return }
+            if (name == null) {
+                if (isGone(info)) gone++ else unknown += handle to info
+                return
+            }
             add(handle, info, name, unnamed = true)
         }
 
@@ -336,15 +359,18 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
         if (spaces.isEmpty()) CameraStatus() else CameraStatus(null, spaces.sumOf { it.second }, spaces.sumOf { it.first })
     }.getOrDefault(CameraStatus())
 
-    override fun close() = ptp.close()
-    override fun abort() = ptp.abort()
+    override fun close() { leaving = true; ptp.close() }
+    override fun abort() { leaving = true; ptp.abort() }
 
     companion object {
         private const val TAG = "ShutterBuddy"
-        private const val PROBE = "ShutterBuddyProbe"
-        private const val PROBE_TIMEOUT_MS = 8_000
         private const val ALL = -1
-        private val probed = HashSet<String>()
+        private const val COMPARE_PER_TYPE = 2
+        private const val CONFIRM_GONE = 2
+        /** Cameras ([CameraIdentity.body] or else the model) that did not answer when asked for the whole card. */
+        private val slowOnly: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+        /** Describing a file takes a ZV-E10 about 25 ms, and it only answers when it has them all. */
+        @Volatile internal var wholeCardTimeoutMs = 45_000
         /** A healthy camera pauses up to ~13 s per 8 MB part; past this it has stopped sending. */
         private const val DOWNLOAD_READ_TIMEOUT_MS = 20_000
         private const val GET_STORAGE_IDS = 0x1004

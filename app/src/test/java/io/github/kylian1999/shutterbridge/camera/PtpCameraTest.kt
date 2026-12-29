@@ -20,7 +20,8 @@ import javax.net.SocketFactory
 
 @RunWith(RobolectricTestRunner::class)
 class PtpCameraTest {
-    private val fake = FakePtpCamera()
+    /** Every test its own camera: the app remembers per camera what it cannot do. */
+    private val fake = FakePtpCamera(serial = "%032d".format(java.util.concurrent.ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE)))
     private var camera: PtpCamera? = null
 
     @After fun close() { camera?.close(); fake.close() }
@@ -80,16 +81,78 @@ class PtpCameraTest {
         fake.fill(5); fake.nameless += listOf(101, 102, 103); fake.typeless += listOf(101, 102, 103)
         val list = open().listFiles()
         assertEquals(3, list.unknown); assertEquals(2, list.files.size); assertTrue(list.complete)
-        assertFalse("not without being asked", 0x9211 in fake.requests)
     }
 
-    @Test fun lookingCloserSurvivesACameraThatStopsAnswering() {
-        org.robolectric.shadows.ShadowLog.setLoggable("ShutterBuddyProbe", android.util.Log.DEBUG)
-        fake.fill(5); fake.nameless += 101; fake.typeless += 101
-        assertEquals(4, open().listFiles().files.size)
-        assertTrue(0x9211 in fake.requests && 0x100A in fake.requests)
-        fake.nameless += 102; fake.typeless += 102; fake.silentOn += 0x100A
-        assertEquals("the list is there all the same", 3, open().listFiles().files.size)
+    /** The same list, whether asked for file by file or all at once. */
+    @Test fun theWholeCardAtOnceGivesTheSameList() {
+        fake.fill(60); fake.folder(3, 1, "101MSDCF")
+        fake.file(300, 3, "DSC09999.ARW", date = "20261213T090000"); fake.file(301, 3, "C0001.MP4", date = "20261213T100000")
+        fake.file(302, 3, "C0001.XML"); fake.nameless += 105; fake.leftovers += 110..149
+        val slowly = open().listFiles()
+        val before = fake.requests.count { it == 0x1008 }
+        fake.requests.clear(); fake.describesAll = true
+        val quickly = open().listFiles()
+        assertEquals(slowly.files, quickly.files)
+        assertEquals(22, quickly.files.size); assertEquals(1, quickly.unnamed); assertEquals(0, quickly.unread)
+        assertEquals("what was deleted is not worth a word", 0, quickly.unknown)
+        assertTrue("$before", before > 60)
+        assertTrue("${fake.requests.count { it == 0x1008 }}", fake.requests.count { it == 0x1008 } < 12)
+    }
+
+    /** The card that took 22 to 33 seconds: 157 deleted files in 25 folders, and 5 photos. */
+    @Test fun deletedFilesHardlyCostTime() {
+        fake.describesAll = true
+        fake.folder(1, 0, "DCIM")
+        for (day in 1..25) {
+            fake.folder(1 + day, 1, "2026-11-%02d".format(day))
+            for (i in 1..7) { val handle = day * 100 + i; fake.file(handle, 1 + day, "DSC%05d.ARW".format(handle)); fake.leftovers += handle }
+        }
+        fake.folder(50, 1, "2026-12-29"); for (i in 1..5) fake.file(9000 + i, 50, "DSC0999$i.ARW", date = "20261229T12000$i")
+        val camera = open(); fake.requests.clear()
+        val list = camera.listFiles()
+        assertEquals(5, list.files.size); assertEquals(0, list.unknown); assertTrue(list.complete)
+        assertTrue("${fake.requests.size} requests instead of more than 200", fake.requests.size < 45)
+    }
+
+    @Test fun whatTheWholeCardAnswerLeavesOutIsAskedFor() {
+        fake.fill(30); fake.describesAll = true; fake.leavesOut += listOf(1, 107, 108, 130)
+        val list = open().listFiles()
+        assertEquals(30, list.files.size); assertTrue(list.complete)
+    }
+
+    /** Another date would make every photo look new, and import it again. */
+    @Test fun aDifferentAnswerForTheWholeCardIsNotUsed() {
+        fake.fill(30)
+        val right = open().listFiles().files
+        fake.describesAll = true; fake.otherDate = "20261209T235959"
+        assertEquals(right, open().listFiles().files)
+        fake.requests.clear()
+        assertEquals(right, open().listFiles().files)
+        assertFalse("not asked again", 0x9805 in fake.requests)
+    }
+
+    @Test fun cancellingSaysNothingAboutTheCamera() {
+        fake.fill(5); fake.describesAll = true; fake.silentOn += 0x9805
+        val first = open()
+        val reading = kotlin.concurrent.thread { runCatching { first.listFiles() } }
+        val until = System.nanoTime() + 5_000_000_000
+        while (0x9805 !in fake.requests && System.nanoTime() < until) Thread.sleep(10)
+        first.abort(); reading.join(5_000)
+        fake.silentOn.clear(); fake.requests.clear()
+        assertEquals(5, open().listFiles().files.size)
+        assertTrue("asked again", 0x9805 in fake.requests)
+    }
+
+    @Test fun aCameraThatNeverAnswersForTheWholeCardIsReadFileByFile() {
+        val timeout = PtpCamera.wholeCardTimeoutMs
+        PtpCamera.wholeCardTimeoutMs = 300
+        try {
+            fake.fill(5); fake.describesAll = true; fake.silentOn += 0x9805
+            val first = open()
+            try { first.listFiles(); fail() } catch (e: IOException) { }
+            assertFalse("the app connects again", first.alive)
+            assertEquals(5, open().listFiles().files.size)
+        } finally { PtpCamera.wholeCardTimeoutMs = timeout }
     }
 
     @Test fun refusedFilesMakeTheListIncomplete() {

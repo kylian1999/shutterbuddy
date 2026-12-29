@@ -25,6 +25,8 @@ internal object SonyPtp {
         )
 
         fun supports(operation: Int) = info == null || operation in info.operations
+        /** Like [supports], but only when the camera said so itself. */
+        fun lists(operation: Int) = info != null && operation in info.operations
     }
 
     /**

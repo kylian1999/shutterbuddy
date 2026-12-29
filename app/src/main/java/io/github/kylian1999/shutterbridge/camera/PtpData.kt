@@ -52,6 +52,42 @@ object PtpData {
         ObjectInfo(format, size, parent, name, capture, modified)
     }.getOrNull()
 
+    /**
+     * The answer to GetObjectPropList: name, size, type and date of many objects at once. Null
+     * when it cannot be read to the end; objects with something missing are left out.
+     */
+    fun objectPropList(data: ByteArray): Map<Int, ObjectInfo>? = runCatching {
+        val bb = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+        val found = LinkedHashMap<Int, HashMap<Int, Any>>()
+        repeat(bb.int) {
+            val handle = bb.int
+            val property = bb.short.toInt() and 0xFFFF
+            found.getOrPut(handle) { HashMap() }[property] = value(bb, bb.short.toInt() and 0xFFFF)
+        }
+        val all = LinkedHashMap<Int, ObjectInfo>()
+        for ((handle, p) in found) {
+            val format = p[0xDC02] as? Long ?: continue
+            val size = p[0xDC04] as? Long ?: continue
+            val name = p[0xDC07] as? String ?: continue
+            val date = p[0xDC08] as? String
+            if (date == null && format.toInt() != FORMAT_ASSOCIATION && (name.isNotEmpty() || size > 0)) continue
+            all[handle] = ObjectInfo(format.toInt(), size, 0, name, date?.ifEmpty { null }, null)
+        }
+        all
+    }.getOrNull()
+
+    /** One value of the PTP data type [type]: a String, a Long, or Unit for what the app has no use for. */
+    private fun value(bb: ByteBuffer, type: Int): Any = when (type) {
+        1, 2 -> bb.get().toLong() and 0xFF
+        3, 4 -> bb.short.toLong() and 0xFFFF
+        5, 6 -> bb.int.toLong() and 0xFFFFFFFFL
+        7, 8 -> bb.long
+        9, 10 -> bb.position(bb.position() + 16).let { }
+        0xFFFF -> string(bb)
+        in 0x4001..0x400A -> { val n = bb.int; require(n >= 0); repeat(n) { value(bb, type - 0x4000) } }
+        else -> throw IllegalArgumentException("data type $type")
+    }
+
     private fun string(bb: ByteBuffer): String {
         if (!bb.hasRemaining()) return ""
         val chars = bb.get().toInt() and 0xFF

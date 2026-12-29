@@ -527,8 +527,8 @@
         <item quantity="other">De camera kon %1$d bestanden niet lezen. Vernieuw om het opnieuw te proberen.</item>
     </plurals>
     <plurals name="card_unknown">
-        <item quantity="one">%1$d item wordt niet getoond: de camera geeft er via wifi geen naam of type voor. Het kan een foto of video zijn; probeer USB.</item>
-        <item quantity="other">%1$d items worden niet getoond: de camera geeft er via wifi geen naam of type voor. Het kunnen foto\'s of video\'s zijn; probeer USB.</item>
+        <item quantity="one">%1$d bestand zonder naam niet getoond. Probeer USB.</item>
+        <item quantity="other">%1$d bestanden zonder naam niet getoond. Probeer USB.</item>
     </plurals>
     <plurals name="card_unnamed">
         <item quantity="one">%1$d bestand kwam zonder naam binnen en telt niet mee als nieuw.</item>

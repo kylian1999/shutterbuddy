@@ -47,6 +47,13 @@ class FakePtpCamera(
     @Volatile var tellsNameByProperty = false
     /** Files whose type is left open as well (0x3000, "undefined"). */
     val typeless: MutableSet<Int> = Collections.synchronizedSet(HashSet())
+    /** Deleted, but still listed: no name, size or date, as a ZV-E10 did for 157 files. */
+    val leftovers: MutableSet<Int> = Collections.synchronizedSet(HashSet())
+    /** Describes the whole card in one answer (0x9805); [leavesOut] is missing from it. */
+    @Volatile var describesAll = false
+    val leavesOut: MutableSet<Int> = Collections.synchronizedSet(HashSet())
+    /** The date the whole-card answer gives every file, when it is not the right one. */
+    @Volatile var otherDate: String? = null
     /** Files the camera refuses to describe. */
     val refused: MutableSet<Int> = Collections.synchronizedSet(HashSet())
     /** Switching off: from this many descriptions on, everything is refused. */
@@ -163,6 +170,7 @@ class FakePtpCamera(
                     val item = items.firstOrNull { it.handle == p[0] }
                     if (item != null && p[1] == 0xDC07 && tellsNameByProperty) data(string(item.name)) else respond(0x2002)
                 }
+                0x9805 -> if (!describesAll) respond(0x2005) else data(describeAll())
                 0x100A -> items.firstOrNull { it.handle == p[0] }?.let { data(thumb(it)) } ?: respond(0x2009)
                 0x9211 -> {
                     val bytes = items.firstOrNull { it.handle == p[0] }?.data
@@ -196,12 +204,30 @@ class FakePtpCamera(
     private fun deviceInfo(): ByteArray {
         fun list(vararg codes: Int) = codes.fold(le(codes.size)) { a, b -> a + le(b).copyOf(2) }
         return byteArrayOf(100, 0) + le(0x11) + byteArrayOf(100, 0) + string("Sony PTP Extensions") + byteArrayOf(0, 0) +
-            list(0x1001, 0x1007, 0x1008, 0x9201, 0x9210, 0x9211, 0x9212, 0x9803) + list() + list() + list() + list() +
+            list(0x1001, 0x1007, 0x1008, 0x9201, 0x9210, 0x9211, 0x9212, 0x9803, *(if (describesAll) intArrayOf(0x9805) else IntArray(0))) + list() + list() + list() + list() +
             string("Sony Corporation") + string(model) + string("2.00") + string(serial)
     }
 
-    private fun info(item: Item, name: String): ByteArray = ByteBuffer.allocate(52).order(ByteOrder.LITTLE_ENDIAN)
-        .putInt(item.storage).putShort((if (item.handle in typeless) 0x3000 else item.format).toShort()).putShort(0).putInt(item.data?.size ?: 0)
+    /** As a ZV-E10 answers: storage, type, protection, size, name, and for files the date and picture size. */
+    private fun describeAll(): ByteArray {
+        val parts = items.filter { it.handle !in leavesOut }.flatMap { item ->
+            fun part(property: Int, type: Int, value: ByteArray) = le(item.handle) + le(property).copyOf(2) + le(type).copyOf(2) + value
+            val gone = item.handle in leftovers
+            listOf(
+                part(0xDC01, 6, le(item.storage)), part(0xDC02, 4, le(item.format).copyOf(2)), part(0xDC03, 4, le(0).copyOf(2)),
+                part(0xDC04, 8, le(if (gone) 0 else item.data?.size ?: 0) + le(0)),
+                part(0xDC07, 0xFFFF, string(if (gone || item.handle in nameless) "" else item.name)),
+            ) + if (item.data == null) emptyList() else listOf(
+                part(0xDC08, 0xFFFF, string(if (gone) NO_DATE else otherDate ?: item.date)), part(0xDC87, 6, le(6000)), part(0xDC88, 6, le(4000)),
+            )
+        }
+        return parts.fold(java.io.ByteArrayOutputStream().apply { write(le(parts.size)) }) { all, part -> all.apply { write(part) } }.toByteArray()
+    }
+
+    private fun info(item: Item, name: String): ByteArray = if (item.handle in leftovers) info(Item(item.handle, item.parent, item.name, ByteArray(0), NO_DATE, item.storage), "", item.format) else info(item, name, item.format)
+
+    private fun info(item: Item, name: String, format: Int): ByteArray = ByteBuffer.allocate(52).order(ByteOrder.LITTLE_ENDIAN)
+        .putInt(item.storage).putShort((if (item.handle in typeless) 0x3000 else format).toShort()).putShort(0).putInt(item.data?.size ?: 0)
         .putShort(0x3808).putInt(3).putInt(160).putInt(120).putInt(0).putInt(0).putInt(0)
         .putInt(item.parent).putShort(0).putInt(0).putInt(0).array() + string(name) + string(item.date) + string(item.date) + byteArrayOf(0)
 
@@ -214,6 +240,7 @@ class FakePtpCamera(
             return ServerSocket(port, 10, InetAddress.getByName(host))
         }
 
+        private const val NO_DATE = "00000000T000000"
         const val CARD = 0x00010001
         const val CARD_2 = 0x00020001
         const val OK = 0x2001
