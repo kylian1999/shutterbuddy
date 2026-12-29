@@ -43,6 +43,8 @@ class CardListing(
     val files: List<CameraFile>,
     /** Files and folders the camera would not describe: the list has gaps then. */
     val unread: Int = 0,
+    /** Things on the card without a name or a known type: perhaps photos, perhaps not. */
+    val unknown: Int = 0,
 ) {
     val complete: Boolean get() = unread == 0
     /** Files the camera gave no name for. */

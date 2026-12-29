@@ -45,6 +45,8 @@ class FakePtpCamera(
     /** Files whose name GetObjectInfo leaves empty, whatever you do. */
     val nameless: MutableSet<Int> = Collections.synchronizedSet(HashSet())
     @Volatile var tellsNameByProperty = false
+    /** Files whose type is left open as well (0x3000, "undefined"). */
+    val typeless: MutableSet<Int> = Collections.synchronizedSet(HashSet())
     /** Files the camera refuses to describe. */
     val refused: MutableSet<Int> = Collections.synchronizedSet(HashSet())
     /** Switching off: from this many descriptions on, everything is refused. */
@@ -199,7 +201,7 @@ class FakePtpCamera(
     }
 
     private fun info(item: Item, name: String): ByteArray = ByteBuffer.allocate(52).order(ByteOrder.LITTLE_ENDIAN)
-        .putInt(item.storage).putShort(item.format.toShort()).putShort(0).putInt(item.data?.size ?: 0)
+        .putInt(item.storage).putShort((if (item.handle in typeless) 0x3000 else item.format).toShort()).putShort(0).putInt(item.data?.size ?: 0)
         .putShort(0x3808).putInt(3).putInt(160).putInt(120).putInt(0).putInt(0).putInt(0)
         .putInt(item.parent).putShort(0).putInt(0).putInt(0).array() + string(name) + string(item.date) + string(item.date) + byteArrayOf(0)
 

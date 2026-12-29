@@ -528,6 +528,10 @@
         <item quantity="one">The camera would not read %1$d file. Refresh to try again.</item>
         <item quantity="other">The camera would not read %1$d files. Refresh to try again.</item>
     </plurals>
+    <plurals name="card_unknown">
+        <item quantity="one">%1$d item is not shown: the camera gives no name or type for it over Wi-Fi. It may be a photo or video; try USB.</item>
+        <item quantity="other">%1$d items are not shown: the camera gives no name or type for them over Wi-Fi. They may be photos or videos; try USB.</item>
+    </plurals>
     <plurals name="card_unnamed">
         <item quantity="one">%1$d file came without a name and is not in the count of new files.</item>
         <item quantity="other">%1$d files came without a name and are not in the count of new files.</item>

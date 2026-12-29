@@ -69,7 +69,7 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
         private val visited = HashSet<Int>()
         private var seen = 0
         private var unread = 0
-        private var unknown = 0
+        private val unknown = ArrayList<Pair<Int, PtpData.ObjectInfo>>()
         private var refusedInARow = 0
         /** Something the camera did describe, to ask for again when it starts refusing. */
         private var lastGood: Int? = null
@@ -79,10 +79,11 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
         fun read(): CardListing {
             for (storage in storages) folder(storage, ROOT, 0)
             val unnamed = files.count { it.unnamed }
-            if (unnamed + unread + unknown > 0) {
-                Log.w(TAG, "Card: ${files.size} files, $unnamed without a name, $unread not described by the camera, $unknown of an unknown kind")
+            if (unnamed + unread + unknown.size > 0) {
+                Log.w(TAG, "Card: ${files.size} files, $unnamed without a name, $unread not described by the camera, ${unknown.size} without a name or known type")
             }
-            return CardListing(files.sortedByDescending { it.cameraTime }, unread)
+            if (unknown.isNotEmpty()) describeUnknown()
+            return CardListing(files.sortedByDescending { it.cameraTime }, unread, unknown.size)
         }
 
         private fun folder(storage: Int, folder: Int, depth: Int) {
@@ -105,6 +106,44 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
                 }
             }
             if (nameless.isNotEmpty()) name(storage, folder, nameless)
+        }
+
+        /**
+         * What the camera does say about the things it gives no name and no known type for, so a
+         * log can tell whether they are photos.
+         */
+        private fun describeUnknown() {
+            for ((format, group) in unknown.groupBy { it.second.format }) {
+                Log.w(TAG, "Unknown type 0x%04X: %d, of which %d empty and %d without a date; numbers end in %s".format(
+                    format, group.size, group.count { it.second.size == 0L }, group.count { it.second.cameraTime <= 0 },
+                    group.groupingBy { it.first and 0xF }.eachCount().entries.joinToString { "%X (%d×)".format(it.key, it.value) }))
+            }
+            // Only when asked for with "adb shell setprop log.tag.$PROBE DEBUG": a camera may stop
+            // answering altogether when it is asked for something it does not have.
+            if (!Log.isLoggable(PROBE, Log.DEBUG)) return
+            val timeout = ptp.readTimeoutMs
+            try {
+                ptp.readTimeoutMs = PROBE_TIMEOUT_MS
+                for ((handle, _) in unknown.groupBy { it.first and 0xF }.values.flatMap { setOf(it.first(), it.last()) }) probe(handle)
+            } catch (e: IOException) {
+                Log.w(PROBE, "The camera stopped answering: ${e.message}")
+            } finally {
+                ptp.readTimeoutMs = timeout
+            }
+        }
+
+        private fun probe(handle: Int) {
+            fun ask(what: String, code: Int, vararg params: Int) {
+                Log.d(PROBE, "%08X %s…".format(handle, what))
+                val r = ptp.operation(code, *params)
+                Log.d(PROBE, "%08X %s: %04X, %d bytes: %s".format(handle, what, r.code, r.data.size, r.data.take(96).joinToString("") { "%02x".format(it) }))
+            }
+            ask("info", GET_OBJECT_INFO, handle)
+            ask("type", GET_OBJECT_PROP_VALUE, handle, PROP_OBJECT_FORMAT)
+            ask("size", GET_OBJECT_PROP_VALUE, handle, PROP_OBJECT_SIZE)
+            ask("name", GET_OBJECT_PROP_VALUE, handle, PROP_OBJECT_FILE_NAME)
+            ask("thumbnail", GET_THUMB, handle)
+            ask("first bytes", GET_PARTIAL_LARGE_OBJECT, handle, 0, 0, 32)
         }
 
         /**
@@ -143,7 +182,7 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
             val extension = PtpData.extensionOf(info.format)
             val name = before?.name
                 ?: if (extension == null || info.cameraTime <= 0) null else madeUpName(info.cameraTime, extension)
-            if (name == null) { unknown++; return }
+            if (name == null) { unknown += handle to info; return }
             add(handle, info, name, unnamed = true)
         }
 
@@ -282,6 +321,8 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
 
     companion object {
         private const val TAG = "ShutterBuddy"
+        private const val PROBE = "ShutterBuddyProbe"
+        private const val PROBE_TIMEOUT_MS = 8_000
         /** A healthy camera pauses up to ~13 s per 8 MB part; past this it has stopped sending. */
         private const val DOWNLOAD_READ_TIMEOUT_MS = 20_000
         private const val GET_STORAGE_IDS = 0x1004
@@ -293,6 +334,7 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
         private const val GET_PARTIAL_LARGE_OBJECT = 0x9211
         private const val SET_CONTENTS_TRANSFER_MODE = 0x9212
         const val PROP_BATTERY_LEVEL = 0x5001
+        private const val PROP_OBJECT_FORMAT = 0xDC02
         private const val PROP_OBJECT_SIZE = 0xDC04
         private const val PROP_OBJECT_FILE_NAME = 0xDC07
         private const val ROOT = -1

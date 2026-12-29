@@ -74,6 +74,8 @@ sealed interface CameraState {
         val refreshing: Int? = null,
         /** Files and folders the camera would not describe. */
         val unread: Int = 0,
+        /** Things on the card the app cannot tell the type of. */
+        val unknown: Int = 0,
     ) : CameraState
     data class Failed(val message: String, val viaWifi: Boolean = false) : CameraState
 }
@@ -454,7 +456,7 @@ object CameraSession {
         val known = CameraStore.list.byId(conn.cameraId)
         _state.value = CameraState.Ready(
             camera.label, files, source.viaWifi,
-            CameraStatus(known?.battery, status.freeBytes ?: known?.freeBytes, status.capacityBytes ?: known?.capacityBytes), unread = listing.unread,
+            CameraStatus(known?.battery, status.freeBytes ?: known?.freeBytes, status.capacityBytes ?: known?.capacityBytes), unread = listing.unread, unknown = listing.unknown,
         )
         report(listing, before.size)
         val fresh = newFiles()
@@ -465,7 +467,7 @@ object CameraSession {
     }
 
     private fun report(listing: CardListing, before: Int) {
-        Log.i(TAG, "Card read: ${listing.files.size} files ($before from last time), ${listing.unnamed} without a name, ${listing.unread} not described")
+        Log.i(TAG, "Card read: ${listing.files.size} files ($before from last time), ${listing.unnamed} without a name, ${listing.unread} not described, ${listing.unknown} unknown")
         updateCard()
     }
 

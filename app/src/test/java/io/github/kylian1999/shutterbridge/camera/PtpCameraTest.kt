@@ -75,6 +75,23 @@ class PtpCameraTest {
         assertFalse(byHandle[103]!!.unnamed)
     }
 
+    /** A ZV-E10 did this for 157 things on its card: say so, whatever they are. */
+    @Test fun whatHasNoNameAndNoTypeIsCounted() {
+        fake.fill(5); fake.nameless += listOf(101, 102, 103); fake.typeless += listOf(101, 102, 103)
+        val list = open().listFiles()
+        assertEquals(3, list.unknown); assertEquals(2, list.files.size); assertTrue(list.complete)
+        assertFalse("not without being asked", 0x9211 in fake.requests)
+    }
+
+    @Test fun lookingCloserSurvivesACameraThatStopsAnswering() {
+        org.robolectric.shadows.ShadowLog.setLoggable("ShutterBuddyProbe", android.util.Log.DEBUG)
+        fake.fill(5); fake.nameless += 101; fake.typeless += 101
+        assertEquals(4, open().listFiles().files.size)
+        assertTrue(0x9211 in fake.requests && 0x100A in fake.requests)
+        fake.silentOn += 0x100A
+        assertEquals("the list is there all the same", 4, open().listFiles().files.size)
+    }
+
     @Test fun refusedFilesMakeTheListIncomplete() {
         fake.fill(4); fake.refused += 102
         val list = open().listFiles()

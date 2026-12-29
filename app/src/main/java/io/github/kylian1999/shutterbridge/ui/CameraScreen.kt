@@ -276,6 +276,10 @@ private fun CardNotes(ready: CameraState.Ready, unnamed: List<CameraFile>, onSel
         trp(R.plurals.card_unread, ready.unread), Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
         color = MaterialTheme.colorScheme.error, fontSize = 13.sp, lineHeight = 17.sp,
     )
+    if (ready.unknown > 0) Text(
+        trp(R.plurals.card_unknown, ready.unknown), Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+        color = Muted, fontSize = 13.sp, lineHeight = 17.sp,
+    )
     if (unnamed.isNotEmpty()) Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(trp(R.plurals.card_unnamed, unnamed.size), Modifier.weight(1f), color = Muted, fontSize = 13.sp, lineHeight = 17.sp)
         TextButton(onClick = { onSelect(unnamed) }) { Text(tr(R.string.select)) }
