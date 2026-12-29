@@ -27,7 +27,6 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
-import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.io.FileOutputStream
@@ -39,7 +38,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** What ends up on the phone: place, time and the right folder. See [ShadowFileCalls] for photos. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(shadows = [ShadowFileCalls::class])
 class ImporterTest {
     private lateinit var app: Application
     private lateinit var media: FakeMedia

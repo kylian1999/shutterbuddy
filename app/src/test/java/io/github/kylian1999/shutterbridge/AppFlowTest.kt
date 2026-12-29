@@ -93,6 +93,17 @@ class AppFlowTest : FakePhone() {
         connect()
     }
 
+    /** Otherwise the phone stays on the camera's Wi-Fi long after you stopped. */
+    @Test fun stoppingTheRemoteLeavesTheNetwork() {
+        vm.connectRemote(); waitFor("live view") { live != null }
+        vm.remote.disconnect()
+        waitFor("the network to be let go", seconds = 5) { !RemoteController.anyActive && networkRequests == 0 }
+        // The same after coming from an import.
+        connect(); vm.connectRemote(); waitFor("live view again") { live != null }
+        vm.remote.disconnect()
+        waitFor("the network to be let go again", seconds = 5) { !RemoteController.anyActive && networkRequests == 0 }
+    }
+
     @Test fun goesFromImportToRemoteAndBackOnOneNetwork() {
         fake.fill(3)
         connect()

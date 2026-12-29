@@ -235,8 +235,12 @@ object CameraSession {
         return opened!!
     }
 
-    /** Joins the camera's Wi-Fi network and opens a session to import from. */
-    fun connectWifi() {
+    /**
+     * Joins the camera's Wi-Fi network and opens a session to import from. [previous] is the
+     * network as the remote control left it; it is given up or taken over here.
+     */
+    fun connectWifi(previous: CameraNetwork.Lease? = null) {
+        if (busy) return network.leave(previous)
         val camera = CameraStore.active
         connect(viaWifi = true, tr(R.string.err_connect_wifi)) {
             if (camera == null) throw NoDetailsException()
@@ -245,6 +249,8 @@ object CameraSession {
             val (lease, source) = openWifi(CameraStore.list.byId(camera.id) ?: camera)
             Connection(CameraStore.recognise(source.identity, source.protocol, camera.id), source, lease)
         }
+        // Does nothing when the network was taken over.
+        connecting?.invokeOnCompletion { network.leave(previous) }
     }
 
     private class NoDetailsException : Exception(tr(R.string.err_need_wifi_details))

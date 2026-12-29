@@ -13,6 +13,7 @@ import io.github.kylian1999.shutterbridge.data.ImportedStore
 import io.github.kylian1999.shutterbridge.data.Settings
 import io.github.kylian1999.shutterbridge.ui.AppViewModel
 import io.github.kylian1999.shutterbridge.ui.CameraSession
+import io.github.kylian1999.shutterbridge.ui.RemoteController
 import org.junit.After
 import org.junit.Assert.fail
 import org.junit.Before
@@ -96,7 +97,8 @@ abstract class FakePhone {
 
     protected fun letGo(vm: AppViewModel) {
         CameraSession.cancelImport(); CameraSession.disconnect(); vm.remote.disconnect()
-        waitFor("everything to end") { !CameraSession.busy && !vm.remote.active }
+        // Also its goodbye: when the test ends first, that never comes, and the next test sees it as active.
+        waitFor("everything to end") { !CameraSession.busy && !vm.remote.active && !RemoteController.anyActive }
         CameraSession.dismissImportResult()
     }
 }

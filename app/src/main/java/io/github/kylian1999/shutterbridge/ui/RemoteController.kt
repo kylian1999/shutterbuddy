@@ -61,6 +61,9 @@ class RemoteController(app: Application) {
     private val connector = CameraConnector(AndroidWifi.get(app)::blocked)
     private var job: Job? = null
     @Volatile private var session: RemoteSession? = null
+    /** The session that is ending keeps the network, in [kept], for whoever comes next. */
+    private var handingOver = false
+    private var kept: CameraNetwork.Lease? = null
     private val commands = ConcurrentLinkedQueue<(RemoteSession) -> Unit>()
 
     private val _state = MutableStateFlow<RemoteState>(RemoteState.Off)
@@ -111,7 +114,7 @@ class RemoteController(app: Application) {
                 }
             } finally {
                 running.decrementAndGet()
-                network.leave(left)
+                if (handingOver) kept = left else network.leave(left)
                 _frame.value = null
             }
         }
@@ -147,8 +150,9 @@ class RemoteController(app: Application) {
             session = null
             commands.clear()
             _busy.value = false
-            withContext(NonCancellable + worker) { runCatching { remote.close() } }
+            // Before closing: when stopped, nothing after that is carried out any more.
             onLeft(lease)
+            withContext(NonCancellable + worker) { runCatching { remote.close() } }
         }
     }
 
@@ -220,6 +224,24 @@ class RemoteController(app: Application) {
         running.cancelAndJoin()
         hurry.cancel()
         if (job === running) { job = null; _state.value = RemoteState.Off }
+    }
+
+    /**
+     * Ends the session but leaves the phone on the camera's network, for the import to take
+     * over. Whoever calls this leaves the network in the end.
+     */
+    suspend fun handOver(): CameraNetwork.Lease? {
+        handingOver = true
+        var lease: CameraNetwork.Lease? = null
+        try {
+            stop()
+            lease = kept
+        } finally {
+            handingOver = false
+            if (lease == null) network.leave(kept)
+            kept = null
+        }
+        return lease
     }
 
     companion object {

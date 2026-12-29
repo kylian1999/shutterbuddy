@@ -93,8 +93,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun connectWifi() {
         viewModelScope.launch {
-            remote.stop()
-            CameraSession.connectWifi()
+            CameraSession.connectWifi(remote.handOver())
         }
     }
 
