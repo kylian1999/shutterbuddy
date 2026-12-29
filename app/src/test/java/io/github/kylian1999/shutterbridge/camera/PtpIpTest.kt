@@ -12,7 +12,6 @@ import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.LocalDateTime
-import java.time.ZoneId
 import javax.net.SocketFactory
 import kotlin.concurrent.thread
 
@@ -95,11 +94,12 @@ class PtpIpTest {
         val info = PtpData.objectInfo(data)!!
         assertEquals(0xB982, info.format); assertEquals(25172716L, info.size)
         assertEquals(name, info.name); assertEquals(date, info.captureDate); assertEquals(0x40000010, info.parent)
-        assertEquals(MediaKind.VIDEO, WifiCamera.mediaKind(info.name))
-        val zone = ZoneId.of("Europe/Amsterdam")
-        assertEquals(LocalDateTime.parse("2021-07-14T20:49:54").atZone(zone).toInstant().toEpochMilli(),
-            PtpData.parseDate("20210714T204954+1000", zone))
+        assertEquals(MediaKind.VIDEO, MediaKind.of(info.name))
+        // The camera's own clock, whatever the zone behind it says.
+        assertEquals(LocalDateTime.parse("2021-07-14T20:49:54"), CameraClock.toLocal(PtpData.parseDate("20210714T204954+1000")))
+        assertEquals(0L, PtpData.parseDate("soon")); assertEquals(0L, PtpData.parseDate(null))
         assertArrayEquals(intArrayOf(5, 6), PtpData.intArray(byteArrayOf(2, 0, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0)))
+        assertEquals("a list that was cut short is no list", null, PtpData.intArray(byteArrayOf(2, 0, 0, 0, 5, 0, 0, 0)))
     }
 }
 

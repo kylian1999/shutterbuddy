@@ -66,8 +66,10 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -103,6 +105,7 @@ fun CameraScreen(vm: AppViewModel) {
                 Spacer(Modifier.height(8.dp))
                 Text(tr(R.string.allow_connection), color = Muted, fontSize = 13.sp)
             }
+            TextButton(onClick = vm::disconnect) { Text(tr(R.string.action_cancel)) }
         }
         is CameraState.Failed -> Centered {
             Icon(Icons.Outlined.ErrorOutline, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(48.dp))
@@ -163,18 +166,20 @@ private fun ConnectHelp(vm: AppViewModel) {
 
 @Composable
 private fun WifiCard(vm: AppViewModel) {
-    val s by vm.settings.state.collectAsStateWithLifecycle()
+    val cameras by vm.cameras.collectAsStateWithLifecycle()
+    val camera = cameras.active
     // With a camera paired over Bluetooth the details come from the camera itself.
-    val viaBluetooth = s.bleAddress.isNotBlank()
-    var editing by remember { mutableStateOf((s.wifiSsid.isBlank() || s.wifiPassword.isBlank()) && !viaBluetooth) }
-    var ssid by remember { mutableStateOf(s.wifiSsid) }
-    var password by remember { mutableStateOf(s.wifiPassword) }
+    val viaBluetooth = camera?.paired == true
+    // Another camera, or new details from the camera: start again from what is saved.
+    val saved = listOf(camera?.id, camera?.wifiSsid, camera?.wifiPassword)
+    var editing by remember(saved) { mutableStateOf(camera?.hasWifi != true && !viaBluetooth) }
+    var ssid by remember(saved) { mutableStateOf(camera?.wifiSsid.orEmpty()) }
+    var password by remember(saved) { mutableStateOf(camera?.wifiPassword.orEmpty()) }
     var scanning by remember { mutableStateOf(false) }
     if (scanning) io.github.kylian1999.shutterbridge.qr.QrScanDialog(
         onResult = { d ->
             scanning = false
-            ssid = d.ssid; password = d.password
-            vm.settings.update { it.copy(wifiSsid = d.ssid, wifiPassword = d.password) }
+            vm.setWifi(d.ssid, d.password)
             editing = false
             vm.connectWifi()
         },
@@ -187,6 +192,8 @@ private fun WifiCard(vm: AppViewModel) {
                 IconBadge(Icons.Outlined.Wifi, Accent)
                 Spacer(Modifier.width(14.dp))
                 Column {
+                    // With several cameras: which one this is about.
+                    if (cameras.cameras.size > 1 && camera != null) Text(camera.label, color = Accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(tr(R.string.wifi_title), style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.width(8.dp))
@@ -219,7 +226,7 @@ private fun WifiCard(vm: AppViewModel) {
                 )
                 Button(
                     onClick = {
-                        vm.settings.update { it.copy(wifiSsid = ssid.trim(), wifiPassword = password.trim()) }
+                        vm.setWifi(ssid, password)
                         editing = false
                         vm.connectWifi()
                     },
@@ -229,7 +236,7 @@ private fun WifiCard(vm: AppViewModel) {
             } else {
                 Step(3, when {
                     viaBluetooth -> tr(R.string.wifi_step3_bluetooth)
-                    else -> tr(R.string.wifi_step3_connect, s.wifiSsid)
+                    else -> tr(R.string.wifi_step3_connect, camera?.wifiSsid.orEmpty())
                 })
                 Button(onClick = vm::connectWifi, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Outlined.Wifi, null)
@@ -262,25 +269,44 @@ internal fun Step(n: Int, text: String) {
     }
 }
 
+/** What the camera kept to itself about the card, so files are never missing without a word. */
+@Composable
+private fun CardNotes(ready: CameraState.Ready, unnamed: List<CameraFile>, onSelect: (List<CameraFile>) -> Unit) {
+    if (ready.unread > 0) Text(
+        trp(R.plurals.card_unread, ready.unread), Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+        color = MaterialTheme.colorScheme.error, fontSize = 13.sp, lineHeight = 17.sp,
+    )
+    if (ready.unknown > 0) Text(
+        trp(R.plurals.card_unknown, ready.unknown), Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+        color = Muted, fontSize = 13.sp, lineHeight = 17.sp,
+    )
+    if (unnamed.isNotEmpty()) Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(trp(R.plurals.card_unnamed, unnamed.size), Modifier.weight(1f), color = Muted, fontSize = 13.sp, lineHeight = 17.sp)
+        TextButton(onClick = { onSelect(unnamed) }) { Text(tr(R.string.select)) }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Gallery(vm: AppViewModel, ready: CameraState.Ready) {
     val filter by vm.filter.collectAsStateWithLifecycle()
     val selection by vm.selection.collectAsStateWithLifecycle()
-    val importedKeys by vm.imported.keys.collectAsStateWithLifecycle()
+    val history by vm.imported.files.collectAsStateWithLifecycle()
+    val have = remember(ready.files, history) { history.among(ready.files) }
     val settings by vm.settings.state.collectAsStateWithLifecycle()
-    val visible = remember(ready.files, filter, importedKeys, settings) {
-        vm.visibleFiles(ready.files, filter, importedKeys).distinctBy { it.key }
+    val visible = remember(ready.files, filter, have, settings) {
+        vm.visibleFiles(ready.files, filter, have).distinctBy { it.key }
     }
     val importing by vm.importState.collectAsStateWithLifecycle()
-    val groups = remember(visible) { visible.groupBy { dayKey(it.captureTime) } }
-    val newFiles = remember(ready.files, importedKeys, settings) { vm.newFiles() }
+    val groups = remember(visible) { visible.groupBy { cameraDay(it.cameraTime) } }
+    val newFiles = remember(ready, have, settings) { vm.newFiles() }
 
-    val selected = ready.files.filter { it.key in selection }
+    // While the card is read, files from last time can be picked already.
+    val selected = ready.files.filter { it.key in selection && (ready.refreshing != null || !it.cached) }
     val header = @Composable {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(ready.model, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                Text(ready.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(Ok))
                     Spacer(Modifier.width(6.dp))
@@ -301,6 +327,9 @@ private fun Gallery(vm: AppViewModel, ready: CameraState.Ready) {
             }
             if (ready.viaWifi) IconButton(onClick = vm::disconnectWifi) { Icon(Icons.Outlined.WifiOff, tr(R.string.wifi_disconnect)) }
         }
+        if (ready.refreshing == null) {
+            CardNotes(ready, remember(ready.files, have) { ready.files.filter { it.unnamed && !it.cached && it.key !in have } }, vm::selectAll)
+        }
     }
     val chip = @Composable { f: Filter ->
         FilterChip(selected = f == filter, onClick = { vm.setFilter(f) }, label = {
@@ -309,7 +338,7 @@ private fun Gallery(vm: AppViewModel, ready: CameraState.Ready) {
     }
     val selectButton = @Composable {
         TextButton(onClick = {
-            if (selection.isNotEmpty()) vm.clearSelection() else vm.selectAll(visible)
+            if (selection.isNotEmpty()) vm.clearSelection() else vm.selectAll(visible.filter { ready.refreshing != null || !it.cached })
         }) { Text(tr(if (selection.isNotEmpty()) R.string.selection_clear else R.string.select_all)) }
     }
     val grid = @Composable { top: Dp ->
@@ -329,14 +358,14 @@ private fun Gallery(vm: AppViewModel, ready: CameraState.Ready) {
                 groups.forEach { (day, files) ->
                     item(key = "h$day", span = { GridItemSpan(maxLineSpan) }) {
                         Text(
-                            dayLabel(files.first().captureTime) + "  ·  ${files.size}",
+                            cameraDayLabel(day) + "  ·  ${files.size}",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 14.dp, bottom = 6.dp, start = 4.dp),
                         )
                     }
                     items(files, key = { it.key }) { file ->
-                        Tile(vm, file, file.key in selection, file.key in importedKeys)
+                        Tile(vm, file, file.key in selection, file.key in have, usable = ready.refreshing != null || !file.cached)
                     }
                 }
             }
@@ -379,8 +408,8 @@ private fun Gallery(vm: AppViewModel, ready: CameraState.Ready) {
 }
 
 @Composable
-private fun Tile(vm: AppViewModel, file: CameraFile, selected: Boolean, imported: Boolean) {
-    val thumb by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, file.key, file.handle) {
+private fun Tile(vm: AppViewModel, file: CameraFile, selected: Boolean, imported: Boolean, usable: Boolean) {
+    val thumb by produceState<ImageBitmap?>(null, file.key, file.handle, file.cached) {
         value = vm.thumbnail(file)
     }
     val shape = RoundedCornerShape(6.dp)
@@ -390,7 +419,8 @@ private fun Tile(vm: AppViewModel, file: CameraFile, selected: Boolean, imported
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .then(if (selected) Modifier.border(3.dp, Accent, shape) else Modifier)
-            .clickable { vm.toggle(file) },
+            .alpha(if (usable) 1f else 0.4f)
+            .clickable(enabled = usable) { vm.toggle(file) },
     ) {
         val bmp = thumb
         if (bmp != null) {

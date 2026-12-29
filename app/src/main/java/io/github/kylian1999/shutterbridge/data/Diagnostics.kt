@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import io.github.kylian1999.shutterbridge.App
+import io.github.kylian1999.shutterbridge.camera.CameraIdentity
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.text.SimpleDateFormat
@@ -32,7 +33,10 @@ object Diagnostics {
     fun note(channel: String, line: String) {
         val prefs = runCatching { App.instance.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }.getOrNull() ?: return
         val old = prefs.getString(channel, null) ?: "[$channel]"
-        prefs.edit().putString(channel, "$old\n$line").apply()
+        if (old.endsWith("\n$line")) return
+        // The same few notes come back at every connection: keep the report readable.
+        val lines = (old.lines() + line).let { if (it.size > MAX_LINES) it.take(MAX_LINES / 2) + it.takeLast(MAX_LINES / 2) else it }
+        prefs.edit().putString(channel, lines.joinToString("\n")).apply()
     }
 
     fun hasAny(context: Context): Boolean =
@@ -89,7 +93,7 @@ object Diagnostics {
     fun hex(codes: Collection<Int>): String = codes.sorted().joinToString(" ") { "%04X".format(it) }
 }
 
-/** The standard PTP DeviceInfo dataset (operation 0x1001), minus the serial number. */
+/** The standard PTP DeviceInfo dataset (operation 0x1001). */
 data class PtpDeviceInfo(
     val vendorExtension: Int,
     val vendorExtensionVersion: Int,
@@ -99,7 +103,10 @@ data class PtpDeviceInfo(
     val manufacturer: String,
     val model: String,
     val version: String,
+    /** Only a fingerprint of the serial number: enough to recognise the camera, no use to anyone else. */
+    val body: String?,
 ) {
+    /** For the camera report: everything except what identifies this one camera. */
     fun describe(): List<String> = listOf(
         "Model: $manufacturer $model, firmware $version",
         "Vendor extension: 0x%08X v%d".format(vendorExtension, vendorExtensionVersion),
@@ -126,7 +133,10 @@ data class PtpDeviceInfo(
             u16() // functional mode
             val ops = list(); val events = list(); val props = list()
             list(); list() // capture and image formats
-            PtpDeviceInfo(ext, extVersion, ops, events, props, str(), str(), str())
+            val manufacturer = str(); val model = str(); val version = str()
+            // Some cameras leave the serial number out altogether.
+            val serial = runCatching { str() }.getOrNull()
+            PtpDeviceInfo(ext, extVersion, ops, events, props, manufacturer, model, version, CameraIdentity.bodyId(serial))
         }.getOrNull()
     }
 }

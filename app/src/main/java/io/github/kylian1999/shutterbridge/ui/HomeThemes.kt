@@ -72,8 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kylian1999.shutterbridge.data.CameraList
-import io.github.kylian1999.shutterbridge.data.LastStatus
-import io.github.kylian1999.shutterbridge.data.StatusStore
+import io.github.kylian1999.shutterbridge.data.CameraStore
 import io.github.kylian1999.shutterbridge.geo.CameraLink
 import io.github.kylian1999.shutterbridge.geo.LocationService
 import kotlin.math.cos
@@ -120,7 +119,7 @@ internal class HomeActions(
 @Composable
 internal fun ThemedHome(vm: AppViewModel, id: ThemeId, onNavigate: (Int) -> Unit) {
     val context = LocalContext.current
-    val status by StatusStore.state(context).collectAsStateWithLifecycle()
+    val s by CameraStore.status.collectAsStateWithLifecycle()
     val camera by vm.cameraState.collectAsStateWithLifecycle()
     val remote by vm.remote.state.collectAsStateWithLifecycle()
     val overview by vm.overview.collectAsStateWithLifecycle()
@@ -129,8 +128,8 @@ internal fun ThemedHome(vm: AppViewModel, id: ThemeId, onNavigate: (Int) -> Unit
     val bleRemote by CameraLink.remote.collectAsStateWithLifecycle()
     val running by LocationService.running.collectAsStateWithLifecycle()
     val settings by vm.settings.state.collectAsStateWithLifecycle()
-    val (btTitle, btDetail, btConnected) = bluetoothStatus(settings, link)
-    val s = status ?: LastStatus()
+    val (btTitle, btDetail, btConnected) = bluetoothStatus(cameras.active, settings.autoStart, link)
+    val setRoute = rememberRouteSwitch(vm)
     val ready = camera as? CameraState.Ready
     val knownCard = (s.capacityBytes ?: 0) > 0
     val info = HomeInfo(
@@ -163,7 +162,7 @@ internal fun ThemedHome(vm: AppViewModel, id: ThemeId, onNavigate: (Int) -> Unit
         },
         map = { onNavigate(TAB_MAP) },
         settings = { onNavigate(TAB_SETTINGS) },
-        route = { vm.setTracking(it) },
+        route = setRoute,
         selectCamera = vm::selectCamera,
     )
     when (id) {

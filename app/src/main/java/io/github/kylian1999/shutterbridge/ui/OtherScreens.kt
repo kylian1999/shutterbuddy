@@ -1,6 +1,5 @@
 package io.github.kylian1999.shutterbridge.ui
 
-import io.github.kylian1999.shutterbridge.data.StatusStore
 import io.github.kylian1999.shutterbridge.data.Diagnostics
 import io.github.kylian1999.shutterbridge.trp
 import io.github.kylian1999.shutterbridge.tr
@@ -67,14 +66,16 @@ fun ImportDialog(vm: AppViewModel) {
         is ImportState.Running -> Unit // shown in the gallery and in a notification
         is ImportState.Done -> AlertDialog(
             onDismissRequest = vm::dismissImportResult,
-            title = { Text(tr(if (s.result.cancelled) R.string.import_stopped else R.string.import_done)) },
+            title = { Text(tr(if (s.result.cancelled || s.result.stoppedBecause != null) R.string.import_stopped else R.string.import_done)) },
             text = {
                 val r = s.result
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    r.stoppedBecause?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     Text(trp(R.plurals.import_count, r.imported))
+                    if (r.notTried > 0) Text(trp(R.plurals.import_not_tried, r.notTried), color = Muted)
                     val settings by vm.settings.state.collectAsStateWithLifecycle()
-                    if (settings.geotag) Text(tr(R.string.import_with_location, r.withLocation), color = Muted)
-                    Text(tr(R.string.import_where, r.photoFolder.substringAfter('/'), r.rawFolder), color = Muted, fontSize = 13.sp)
+                    if (settings.geotag && r.imported > 0) Text(tr(R.string.import_with_location, r.withLocation), color = Muted)
+                    if (r.imported > 0) Text(tr(R.string.import_where, r.photoFolder.substringAfter('/'), r.rawFolder), color = Muted, fontSize = 13.sp)
                     if (r.failed.isNotEmpty()) {
                         Spacer(Modifier.height(6.dp))
                         Text(tr(R.string.import_failed, r.failed.size), color = MaterialTheme.colorScheme.error)
@@ -92,34 +93,16 @@ fun ImportDialog(vm: AppViewModel) {
 
 @Composable
 fun LocationScreen(vm: AppViewModel, onBack: () -> Unit) {
-    val context = LocalContext.current
     val running by LocationService.running.collectAsStateWithLifecycle()
     val last by LocationService.lastFix.collectAsStateWithLifecycle()
     val points by vm.trackPoints.collectAsStateWithLifecycle()
+    val cameras by vm.cameras.collectAsStateWithLifecycle()
     var confirmClear by remember { mutableStateOf(false) }
     var denied by remember { mutableStateOf(false) }
 
     LaunchedEffect(last) { vm.refreshTrackCount() }
 
-    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        if (result[Manifest.permission.ACCESS_FINE_LOCATION] == true || result[Manifest.permission.ACCESS_COARSE_LOCATION] == true) {
-            denied = false
-            vm.setTracking(true)
-        } else {
-            denied = true
-        }
-    }
-
-    fun turnOn() {
-        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED
-        if (granted) vm.setTracking(true)
-        else permissions.launch(arrayOf(
-            Manifest.permission.ACCESS_FINE_LOCATION,
-            Manifest.permission.ACCESS_COARSE_LOCATION,
-            Manifest.permission.POST_NOTIFICATIONS,
-        ))
-    }
+    val setRoute = rememberRouteSwitch(vm) { denied = it }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -146,11 +129,11 @@ fun LocationScreen(vm: AppViewModel, onBack: () -> Unit) {
                             color = Muted, fontSize = 13.sp,
                         )
                     }
-                    Switch(checked = running, onCheckedChange = { if (it) turnOn() else vm.setTracking(false) })
+                    Switch(checked = running, onCheckedChange = setRoute)
                 }
             }
         }
-        CameraLinkCard(vm)
+        CameraLinkCard(vm, cameras.active)
 
         if (denied) Text(
             tr(R.string.route_denied),
@@ -239,7 +222,7 @@ fun SettingsScreen(vm: AppViewModel, onOpenLocation: () -> Unit) {
                 vm.settings.update { it.copy(autoImport = v) }
             }
             HorizontalDivider()
-            SwitchRow(tr(R.string.settings_raw), tr(R.string.settings_raw_where, Importer.rawFolder(StatusStore.load(LocalContext.current).model.ifBlank { "…" })), s.importRaw) { v ->
+            SwitchRow(tr(R.string.settings_raw), tr(R.string.settings_raw_where, Importer.rawFolder(cameras.active?.model?.ifBlank { null } ?: "…")), s.importRaw) { v ->
                 vm.settings.update { it.copy(importRaw = v) }
             }
             HorizontalDivider()
@@ -276,9 +259,10 @@ fun SettingsScreen(vm: AppViewModel, onOpenLocation: () -> Unit) {
                     }
                 }
             }
+            cameras.active?.let { cam ->
             HorizontalDivider()
             Column(Modifier.padding(vertical = 12.dp)) {
-                Text(tr(R.string.settings_clock))
+                Text(tr(R.string.settings_clock_of, cam.label))
                 Text(
                     tr(R.string.settings_clock_sub),
                     color = Muted, fontSize = 13.sp,
@@ -286,21 +270,22 @@ fun SettingsScreen(vm: AppViewModel, onOpenLocation: () -> Unit) {
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(-60, -1).forEach { d ->
-                        OutlinedButton(onClick = { vm.settings.update { it.copy(clockOffsetMinutes = it.clockOffsetMinutes + d) } }) {
+                        OutlinedButton(onClick = { vm.shiftClock(d) }) {
                             Text(if (d == -60) tr(R.string.hour_minus) else "−1")
                         }
                     }
-                    Text(formatOffset(s.clockOffsetMinutes), modifier = Modifier.weight(1f),
+                    Text(formatOffset(cam.clockOffsetMinutes), modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.titleMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     listOf(1, 60).forEach { d ->
-                        OutlinedButton(onClick = { vm.settings.update { it.copy(clockOffsetMinutes = it.clockOffsetMinutes + d) } }) {
+                        OutlinedButton(onClick = { vm.shiftClock(d) }) {
                             Text(if (d == 60) tr(R.string.hour_plus) else "+1")
                         }
                     }
                 }
-                if (s.clockOffsetMinutes != 0) TextButton(onClick = { vm.settings.update { it.copy(clockOffsetMinutes = 0) } }) {
+                if (cam.clockOffsetMinutes != 0) TextButton(onClick = vm::resetClock) {
                     Text(tr(R.string.settings_clock_reset))
                 }
+            }
             }
         }
 

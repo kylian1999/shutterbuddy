@@ -1,5 +1,6 @@
 package io.github.kylian1999.shutterbridge.geo
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,18 +8,26 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import io.github.kylian1999.shutterbridge.MainActivity
 import io.github.kylian1999.shutterbridge.R
+import io.github.kylian1999.shutterbridge.data.CameraStore
+import io.github.kylian1999.shutterbridge.data.Settings
+import io.github.kylian1999.shutterbridge.widget.Widgets
 import java.text.DateFormat
 import java.util.Date
+import java.util.TimeZone
 
 /** Records the phone's position in the background while it runs, for geotagging later. */
 class LocationService : Service(), LocationListener {
@@ -28,7 +37,6 @@ class LocationService : Service(), LocationListener {
     private var count = 0
     private var cameraLink: CameraLink? = null
     private var cameraLinkSendsLocation = false
-    private var cameraLinkAddress = ""
     /** True when location could not be used (no "Allow all the time" while started in the background). */
     private var locationBlocked = false
 
@@ -41,23 +49,18 @@ class LocationService : Service(), LocationListener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_STOP -> { quit(); return START_NOT_STICKY }
-            ACTION_CAMERA_ON -> cameraHere = true
-            ACTION_CAMERA_OFF -> cameraHere = false
-        }
-        val s = io.github.kylian1999.shutterbridge.data.Settings(this).state.value
-        val route = s.tracking
-        val paired = s.bleAddress.isNotBlank()
-        // Runs while the route is on, or while the paired camera is on.
-        if (!route && !(cameraHere && paired)) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        val wantLocation = route || s.locationToCamera
-        val bluetooth = paired && CameraLink.hasPermission(this)
+        if (intent?.action == ACTION_STOP) { quit(); return START_NOT_STICKY }
+        starting = false
         createChannel()
+        val route = Settings(this).state.value.tracking
+        val camera = CameraStore.active
+        val paired = camera?.paired == true
+        val cameraHere = isCameraHere()
+        // Runs while the route is on, or while the paired camera is on.
+        if (!route && !cameraWants(this)) { end(); return START_NOT_STICKY }
+        val toCamera = camera?.locationToCamera == true
+        val wantLocation = route || toCamera
+        val bluetooth = paired && CameraLink.hasPermission(this)
         locationBlocked = false
         var locationOk = wantLocation
         var started = startForegroundWith(wantLocation, bluetooth)
@@ -69,19 +72,20 @@ class LocationService : Service(), LocationListener {
         }
         if (!started) {
             // No permission at all, or not allowed to start from the background.
-            stopSelf()
+            if (route) Settings(this).update { it.copy(tracking = false) }
+            end()
             return START_NOT_STICKY
         }
-        val linkWanted = paired && (cameraHere || s.locationToCamera)
-        val sendLocation = s.locationToCamera && locationOk
-        if (!linkWanted || cameraLinkSendsLocation != sendLocation || !cameraLinkAddress.equals(s.bleAddress, ignoreCase = true)) {
+        val address = camera?.bleAddress.orEmpty()
+        val linkWanted = paired && (cameraHere || toCamera)
+        val sendLocation = toCamera && locationOk
+        if (!linkWanted || cameraLinkSendsLocation != sendLocation || !cameraLink?.address.equals(address, ignoreCase = true)) {
             cameraLink?.stop()
             cameraLink = null
         }
         if (linkWanted && cameraLink == null) {
-            cameraLink = CameraLink(this, s.bleAddress, sendLocation).also { it.start() }
+            cameraLink = CameraLink(this, address, sendLocation).also { it.start() }
             cameraLinkSendsLocation = sendLocation
-            cameraLinkAddress = s.bleAddress
         }
         locationManager.removeUpdates(this)
         if (locationOk && wantLocation) {
@@ -99,8 +103,8 @@ class LocationService : Service(), LocationListener {
         }
         _running.value = route
         _active.value = true
-        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
-        io.github.kylian1999.shutterbridge.widget.Widgets.update(this)
+        showNotification(now = true)
+        Widgets.update(this)
         // Never restarted by the system: it only runs while the user or the camera wants it to.
         return START_NOT_STICKY
     }
@@ -118,9 +122,19 @@ class LocationService : Service(), LocationListener {
             startForeground(NOTIFICATION_ID, notification(), types)
             true
         } catch (e: Exception) {
-            android.util.Log.w("ShutterBuddy", "Foreground start (location=$location) refused: ${e.message}")
+            Log.w("ShutterBuddy", "Foreground start (location=$location) refused: ${e.message}")
             false
         }
+    }
+
+    /**
+     * Nothing to do (any more). Android closes an app whose foreground service ends without
+     * ever having been one, so it becomes one first, of the type that needs no permission.
+     */
+    private fun end() {
+        startForegroundWith(location = false, bluetooth = true)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     /** Swiping the app away from recent apps closes it completely, the route included. */
@@ -131,8 +145,8 @@ class LocationService : Service(), LocationListener {
 
     /** Turns the route off for good (until switched on again) and stops the service. */
     private fun quit() {
-        io.github.kylian1999.shutterbridge.data.Settings(this).update { it.copy(tracking = false) }
-        cameraHere = false
+        Settings(this).update { it.copy(tracking = false) }
+        CameraPresence.forgetAll()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -145,7 +159,7 @@ class LocationService : Service(), LocationListener {
             lon = location.longitude,
             alt = if (location.hasAltitude()) location.altitude else null,
             accuracy = if (location.hasAccuracy()) location.accuracy else 50f,
-            zone = java.util.TimeZone.getDefault().id,
+            zone = TimeZone.getDefault().id,
         )
         val last = lastSaved
         if (last == null || fix.accuracy <= last.accuracy + 20 || fix.time - last.time > MIN_GAP_MS) cameraLink?.update(fix)
@@ -157,8 +171,17 @@ class LocationService : Service(), LocationListener {
         lastSaved = fix
         count++
         _lastFix.value = fix
+        showNotification(now = false)
+    }
+
+    /** The point count changes all the time; Android starts ignoring notifications that do too. */
+    private fun showNotification(now: Boolean) {
+        val time = SystemClock.elapsedRealtime()
+        if (!now && time - notifiedAt < NOTIFY_EVERY_MS) return
+        notifiedAt = time
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
     }
+    private var notifiedAt = 0L
 
     override fun onDestroy() {
         locationManager.removeUpdates(this)
@@ -166,8 +189,7 @@ class LocationService : Service(), LocationListener {
         cameraLink = null
         _running.value = false
         _active.value = false
-        cameraHere = false
-        io.github.kylian1999.shutterbridge.widget.Widgets.update(this)
+        Widgets.update(this)
         super.onDestroy()
     }
 
@@ -208,11 +230,7 @@ class LocationService : Service(), LocationListener {
     companion object {
         private const val CHANNEL = "tracking"
         private const val ACTION_STOP = "stop"
-        private const val ACTION_CAMERA_ON = "camera-on"
-        private const val ACTION_CAMERA_OFF = "camera-off"
-
-        /** Whether the paired camera is on, as Android's companion device service last said. */
-        @Volatile private var cameraHere = false
+        private const val NOTIFY_EVERY_MS = 30_000L
         private const val NOTIFICATION_ID = 1
         private const val INTERVAL_MS = 30_000L
         private const val MIN_DISTANCE_M = 0f
@@ -230,24 +248,40 @@ class LocationService : Service(), LocationListener {
         private val _lastFix = MutableStateFlow<Fix?>(null)
         val lastFix: StateFlow<Fix?> = _lastFix
 
-        fun start(context: Context) {
-            context.startForegroundService(Intent(context, LocationService::class.java))
-        }
+        /** The active camera is on, and the app should then be active too. */
+        private fun isCameraHere(): Boolean = CameraStore.active?.let { it.paired && CameraPresence.isOn(it.bleAddress) } == true
 
-        /** Turns the route off; the service keeps running if the camera is on. */
-        fun stop(context: Context) {
-            if (cameraHere) start(context) else context.stopService(Intent(context, LocationService::class.java))
-        }
+        /** The camera is on and the app may start with it. */
+        private fun cameraWants(context: Context): Boolean =
+            isCameraHere() && Settings(context).state.value.autoStart && CameraLink.hasPermission(context)
 
-        /** True while the service runs because the paired camera is on. */
-        val cameraOn: Boolean get() = cameraHere && _active.value
+        /** Asked to start, but not there yet: stopping it now would have Android close the app. */
+        @Volatile private var starting = false
 
-        /** The paired camera turned on or off (from [CameraPresenceService]). */
-        fun cameraPresent(context: Context, present: Boolean) {
-            if (!present && !_active.value) { cameraHere = false; return }
-            val intent = Intent(context, LocationService::class.java).setAction(if (present) ACTION_CAMERA_ON else ACTION_CAMERA_OFF)
-            runCatching { context.startForegroundService(intent) }
-                .onFailure { android.util.Log.w("ShutterBuddy", "Could not start for the camera: ${it.message}") }
+        /** Location for the route needs permission; without it Android refuses the service altogether. */
+        fun canRecord(context: Context): Boolean =
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+        /**
+         * Starts, updates or stops the service, after anything it depends on has changed: the
+         * route switch, the active camera and its settings, or a camera turning on or off.
+         */
+        fun refresh(context: Context) {
+            val s = Settings(context).state.value
+            val route = s.tracking && canRecord(context)
+            val camera = cameraWants(context)
+            if (s.tracking && !route) Settings(context).update { it.copy(tracking = false) }
+            val intent = Intent(context, LocationService::class.java)
+            if (!route && !camera) {
+                if (!starting) context.stopService(intent) // otherwise it sees for itself that it can go
+                return
+            }
+            starting = true
+            runCatching { context.startForegroundService(intent) }.onFailure {
+                starting = false
+                Log.w("ShutterBuddy", "Location service not started: ${it.message}")
+                if (route && !_running.value) Settings(context).update { it.copy(tracking = false) }
+            }
         }
     }
 }

@@ -74,8 +74,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import io.github.kylian1999.shutterbridge.data.CameraList
 import io.github.kylian1999.shutterbridge.data.LastStatus
-import io.github.kylian1999.shutterbridge.data.StatusStore
+import io.github.kylian1999.shutterbridge.data.CameraProfile
+import io.github.kylian1999.shutterbridge.data.CameraStore
 import io.github.kylian1999.shutterbridge.geo.CameraLink
+import io.github.kylian1999.shutterbridge.geo.CameraPresence
 import io.github.kylian1999.shutterbridge.geo.LinkState
 import io.github.kylian1999.shutterbridge.geo.LocationService
 import java.util.Calendar
@@ -83,8 +85,7 @@ import java.util.Calendar
 /** The overview: the camera, the location link, quick actions and the latest imports. */
 @Composable
 fun HomeScreen(vm: AppViewModel, onNavigate: (Int) -> Unit) {
-    val context = LocalContext.current
-    val status by StatusStore.state(context).collectAsStateWithLifecycle()
+    val status by CameraStore.status.collectAsStateWithLifecycle()
     val camera by vm.cameraState.collectAsStateWithLifecycle()
     val remote by vm.remote.state.collectAsStateWithLifecycle()
     val overview by vm.overview.collectAsStateWithLifecycle()
@@ -114,21 +115,21 @@ fun HomeScreen(vm: AppViewModel, onNavigate: (Int) -> Unit) {
             else -> null
         }
         CameraHero(
-            status ?: LastStatus(), live, cameras,
+            status, live, cameras,
             onSelect = vm::selectCamera, onManage = { onNavigate(TAB_SETTINGS) },
         ) { onNavigate(TAB_IMPORT) }
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             val newCount = (camera as? CameraState.Ready)?.let { vm.newFiles().size }
-            QuickAction(Icons.Outlined.Download, tr(R.string.tab_import), newCount?.let { tr(R.string.home_new, it) } ?: tr(R.string.home_usb_or_wifi), Modifier.weight(1f)) { onNavigate(TAB_IMPORT) }
+            QuickAction(Icons.Outlined.Download, tr(R.string.tab_import), (newCount ?: status.newFiles?.takeIf { it > 0 })?.let { tr(R.string.home_new, it) } ?: tr(R.string.home_usb_or_wifi), Modifier.weight(1f)) { onNavigate(TAB_IMPORT) }
             // One tap, one photo: over Bluetooth, or through the live remote session when that runs.
-            val bleRemote by io.github.kylian1999.shutterbridge.geo.CameraLink.remote.collectAsStateWithLifecycle()
+            val bleRemote by CameraLink.remote.collectAsStateWithLifecycle()
             val context = LocalContext.current
             val canShoot = bleRemote.available || remote is RemoteState.Live
             QuickAction(Icons.Outlined.PhotoCamera, tr(R.string.home_take_photo),
                 tr(if (canShoot) R.string.home_take_photo_ready else R.string.home_take_photo_off), Modifier.weight(1f)) {
                 val sent = if (remote is RemoteState.Live) { vm.remote.takePhoto(); true }
-                    else io.github.kylian1999.shutterbridge.geo.CameraLink.current?.shutter() == true
+                    else CameraLink.current?.shutter() == true
                 if (!sent) android.widget.Toast.makeText(context, tr(R.string.shutter_not_connected), android.widget.Toast.LENGTH_SHORT).show()
             }
             QuickAction(Icons.Outlined.Map, tr(R.string.tab_map), tr(R.string.home_places, overview.placedCount), Modifier.weight(1f)) { onNavigate(TAB_MAP) }
@@ -260,6 +261,8 @@ private fun QuickAction(icon: ImageVector, title: String, sub: String, modifier:
 @Composable
 private fun LocationCard(vm: AppViewModel, overview: Overview, onOpen: () -> Unit) {
     val s by vm.settings.state.collectAsStateWithLifecycle()
+    val cameras by vm.cameras.collectAsStateWithLifecycle()
+    val setRoute = rememberRouteSwitch(vm)
     val running by LocationService.running.collectAsStateWithLifecycle()
     val link by CameraLink.state.collectAsStateWithLifecycle()
     Column(
@@ -277,16 +280,16 @@ private fun LocationCard(vm: AppViewModel, overview: Overview, onOpen: () -> Uni
                     else tr(R.string.home_no_route_today), color = Muted, fontSize = 13.sp,
                 )
             }
-            Switch(checked = running, onCheckedChange = { vm.setTracking(it) })
+            Switch(checked = running, onCheckedChange = setRoute)
         }
-        BluetoothRow(s, link)
+        BluetoothRow(cameras.active, s.autoStart, link)
     }
 }
 
 /** What the Bluetooth link is doing, in plain words: connected or not, and what works now. */
 @Composable
-private fun BluetoothRow(s: io.github.kylian1999.shutterbridge.data.AppSettings, link: LinkState) {
-    val (title, detail, connected) = bluetoothStatus(s, link)
+private fun BluetoothRow(camera: CameraProfile?, autoStart: Boolean, link: LinkState) {
+    val (title, detail, connected) = bluetoothStatus(camera, autoStart, link)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(if (connected) Icons.Outlined.BluetoothConnected else Icons.Outlined.Bluetooth, null, tint = if (connected) Ok else Muted)
         Spacer(Modifier.width(12.dp))
@@ -299,26 +302,28 @@ private fun BluetoothRow(s: io.github.kylian1999.shutterbridge.data.AppSettings,
 
 /** The Bluetooth link in words: a title, what works now, and whether it is connected. */
 @Composable
-internal fun bluetoothStatus(s: io.github.kylian1999.shutterbridge.data.AppSettings, link: LinkState): Triple<String, String, Boolean> {
+internal fun bluetoothStatus(camera: CameraProfile?, startsWithCamera: Boolean, link: LinkState): Triple<String, String, Boolean> {
     val context = LocalContext.current
     val remote by CameraLink.remote.collectAsStateWithLifecycle()
     val connected = link is LinkState.Connected || link is LinkState.Connecting
-    val camera = s.bleName.ifBlank { tr(R.string.camera_generic) }
-    val autoStart = s.autoStart && io.github.kylian1999.shutterbridge.geo.CameraPresence.isSetUp(context, s.bleAddress)
+    val address = camera?.bleAddress.orEmpty()
+    val name = camera?.bleName?.ifBlank { null } ?: tr(R.string.camera_generic)
+    val toCamera = camera?.locationToCamera == true
+    val autoStart = startsWithCamera && remember(address, link) { CameraPresence.isSetUp(context, address) }
     val (title, detail) = when {
-        s.bleAddress.isBlank() -> tr(R.string.bt_not_paired) to tr(R.string.bt_not_paired_sub)
-        connected -> tr(R.string.bt_connected, camera) to listOfNotNull(
+        address.isBlank() -> tr(R.string.bt_not_paired) to tr(R.string.bt_not_paired_sub)
+        connected -> tr(R.string.bt_connected, name) to listOfNotNull(
             if (remote.available) tr(R.string.bt_shutter_ready) else null,
             when {
-                !s.locationToCamera -> tr(R.string.bt_location_off)
+                !toCamera -> tr(R.string.bt_location_off)
                 link is LinkState.Connected -> tr(R.string.bt_location_on)
                 else -> tr(R.string.bt_location_starting)
             },
         ).joinToString(" · ")
-        link is LinkState.Waiting -> tr(R.string.bt_waiting, camera) to tr(R.string.bt_waiting_sub)
+        link is LinkState.Waiting -> tr(R.string.bt_waiting, name) to tr(R.string.bt_waiting_sub)
         link is LinkState.Problem -> tr(R.string.bt_problem) to link.message
-        autoStart -> tr(R.string.bt_camera_off, camera) to tr(R.string.bt_auto_sub)
-        s.locationToCamera -> tr(R.string.bt_off) to tr(R.string.home_starts_with_route)
+        autoStart -> tr(R.string.bt_camera_off, name) to tr(R.string.bt_auto_sub)
+        toCamera -> tr(R.string.bt_off) to tr(R.string.home_starts_with_route)
         else -> tr(R.string.bt_off) to tr(R.string.bt_off_sub)
     }
     return Triple(title, detail, connected)

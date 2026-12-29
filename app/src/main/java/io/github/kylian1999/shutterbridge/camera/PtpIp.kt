@@ -1,7 +1,9 @@
 package io.github.kylian1999.shutterbridge.camera
 
-import io.github.kylian1999.shutterbridge.tr
+import android.os.SystemClock
 import io.github.kylian1999.shutterbridge.R
+import io.github.kylian1999.shutterbridge.data.DiagLog
+import io.github.kylian1999.shutterbridge.tr
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.DataInputStream
@@ -12,8 +14,10 @@ import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.UUID
+import java.util.concurrent.locks.ReentrantLock
 import javax.net.SocketFactory
 import kotlin.concurrent.thread
+import kotlin.concurrent.withLock
 
 /** A PTP response: its code and the data the camera sent with it (empty when streamed). */
 class PtpResult(val code: Int, val data: ByteArray) {
@@ -23,20 +27,25 @@ class PtpResult(val code: Int, val data: ByteArray) {
 /**
  * PTP over TCP (PTP/IP, CIPA DC-005), as Sony cameras offer on port 15740 in their Wi-Fi
  * modes. One command connection for requests and data, one event connection that only
- * needs to be drained. Not thread-safe: send operations from one thread.
+ * needs to be drained.
+ *
+ * The camera answers one request at a time, so every request takes a lock. It is a fair one:
+ * a thumbnail gets its turn between two parts of an import instead of waiting for the end.
  */
 class PtpIp private constructor(
     private val command: Socket,
     private val event: Socket,
+    private val input: DataInputStream,
+    /** Name the camera reported during the handshake. */
+    val cameraName: String,
 ) : Closeable {
-    private val input = DataInputStream(command.getInputStream().buffered(256 * 1024))
     private val output = command.getOutputStream()
+    private val turn = ReentrantLock(true)
     private var transaction = 0
     @Volatile private var closed = false
 
-    /** Name the camera reported during the handshake. */
-    var cameraName: String = ""
-        private set
+    /** False once a request failed or the connection was closed: then every request fails at once. */
+    val alive: Boolean get() = !closed
 
     init {
         // The camera sends events and keep-alive probes on the event connection; read them so
@@ -46,9 +55,7 @@ class PtpIp private constructor(
                 val events = DataInputStream(event.getInputStream())
                 val out = event.getOutputStream()
                 while (!closed) {
-                    val (type, payload) = readPacket(events)
-                    if (type == PROBE_REQUEST) synchronized(out) { out.write(packet(PROBE_RESPONSE, ByteArray(0))) }
-                    onEvent?.invoke(type, payload)
+                    if (readPacket(events).first == PROBE_REQUEST) out.write(packet(PROBE_RESPONSE, ByteArray(0)))
                 }
             }
         }
@@ -62,68 +69,61 @@ class PtpIp private constructor(
         get() = command.soTimeout
         set(value) { runCatching { command.soTimeout = value } }
 
-    /** For diagnostics: called on the event thread for every event packet. */
-    @Volatile var onEvent: ((Int, ByteArray) -> Unit)? = null
-
     /**
      * Sends operation [code] with [params]. Data the camera returns is collected and returned,
      * or, with [sink], written to it as it arrives (then [PtpResult.data] is empty).
      */
-    /** False once a request failed or the connection was closed: then every request fails at once. */
-    val alive: Boolean get() = !closed
-
     fun operation(code: Int, vararg params: Int, sink: OutputStream? = null): PtpResult =
-        CameraIo.locked {
-            if (closed) throw java.io.IOException(io.github.kylian1999.shutterbridge.tr(io.github.kylian1999.shutterbridge.R.string.err_connection_lost))
-            try {
-                traced(code, *params, sink = sink)
-            } catch (e: java.io.IOException) {
-                // A timeout or lost connection leaves requests and answers out of step: a late
-                // answer would be taken for the next request's. Drop the connection instead.
-                abort()
-                throw e
-            }
-        }
+        exchange(code, params, null, sink)
 
-    private fun traced(code: Int, vararg params: Int, sink: OutputStream?): PtpResult =
-        run {
-            if (!io.github.kylian1999.shutterbridge.data.DiagLog.on) return@run operationNow(code, *params, sink = sink)
-            val started = android.os.SystemClock.elapsedRealtime()
-            val args = params.joinToString(",") { "%X".format(it) }
-            try {
-                operationNow(code, *params, sink = sink).also { r ->
-                    io.github.kylian1999.shutterbridge.data.DiagLog.trace("ptp") {
-                        "%04X(%s) -> %04X %dB %dms".format(code, args, r.code, r.data.size, android.os.SystemClock.elapsedRealtime() - started)
-                    }
-                }
-            } catch (e: Exception) {
-                io.github.kylian1999.shutterbridge.data.DiagLog.trace("ptp") {
-                    "%04X(%s) FAILED after %dms: %s".format(code, args, android.os.SystemClock.elapsedRealtime() - started, e)
-                }
-                throw e
-            }
-        }
+    /** Sends operation [code] with [data] for the camera (e.g. setting a property). */
+    fun operationOut(code: Int, data: ByteArray, vararg params: Int): PtpResult =
+        exchange(code, params, data, null)
 
-    private fun operationNow(code: Int, vararg params: Int, sink: OutputStream? = null): PtpResult {
+    private fun exchange(code: Int, params: IntArray, data: ByteArray?, sink: OutputStream?): PtpResult = turn.withLock {
+        if (closed) throw IOException(tr(R.string.err_connection_lost))
+        val started = if (DiagLog.on) SystemClock.elapsedRealtime() else 0L
+        fun trace(outcome: () -> String) = DiagLog.trace("ptp") {
+            "%04X(%s) %s %dms".format(code, params.joinToString(",") { "%X".format(it) }, outcome(), SystemClock.elapsedRealtime() - started)
+        }
+        try {
+            send(code, params, data)
+            receive(sink).also { r -> trace { "-> %04X %dB".format(r.code, r.data.size) } }
+        } catch (e: Exception) {
+            trace { "FAILED ($e) after" }
+            // After a failure requests and answers are out of step: a late answer would be
+            // taken for the next request's. Drop the connection instead.
+            abort()
+            throw e
+        }
+    }
+
+    private fun send(code: Int, params: IntArray, data: ByteArray?) {
         val tid = ++transaction
         val body = ByteBuffer.allocate(10 + 4 * params.size).order(ByteOrder.LITTLE_ENDIAN)
-            .putInt(DATAPHASE_NONE_OR_IN).putShort(code.toShort()).putInt(tid)
+            .putInt(if (data == null) DATAPHASE_NONE_OR_IN else DATAPHASE_OUT).putShort(code.toShort()).putInt(tid)
         params.forEach { body.putInt(it) }
         output.write(packet(OPERATION_REQUEST, body.array()))
+        if (data != null) {
+            output.write(packet(START_DATA, ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(tid).putLong(data.size.toLong()).array()))
+            output.write(packet(END_DATA, ByteBuffer.allocate(4 + data.size).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(tid).put(data).array()))
+        }
         output.flush()
+    }
 
+    private fun receive(sink: OutputStream?): PtpResult {
         val collected = if (sink == null) ByteArrayOutputStream() else null
         val target: OutputStream = sink ?: collected!!
         val buffer = ByteArray(64 * 1024)
         while (true) {
-            val length = readIntLE(input)
-            val type = readIntLE(input)
-            var remaining = length - 8
+            val (type, size) = readHeader(input)
             when (type) {
-                START_DATA -> input.skipFully(remaining)
                 DATA, END_DATA -> {
-                    input.skipFully(4) // transaction id
-                    remaining -= 4
+                    if (size < 4) throw IOException(tr(R.string.err_bad_packet))
+                    input.discard(4) // transaction id
+                    var remaining = size - 4
                     while (remaining > 0) {
                         val n = input.read(buffer, 0, minOf(buffer.size, remaining))
                         if (n < 0) throw IOException(tr(R.string.err_connection_lost))
@@ -132,40 +132,13 @@ class PtpIp private constructor(
                     }
                 }
                 OPERATION_RESPONSE -> {
-                    val response = ByteArray(remaining).also { input.readFully(it) }
+                    if (size < 2 || size > 1024) throw IOException(tr(R.string.err_bad_packet))
+                    val response = ByteArray(size).also { input.readFully(it) }
                     val resultCode = (response[0].toInt() and 0xFF) or ((response[1].toInt() and 0xFF) shl 8)
                     return PtpResult(resultCode, collected?.toByteArray() ?: ByteArray(0))
                 }
-                else -> input.skipFully(remaining)
+                else -> input.discard(size)
             }
-        }
-    }
-
-    /** Sends operation [code] with a data phase to the camera (e.g. setting a property). */
-    fun operationOut(code: Int, data: ByteArray, vararg params: Int): PtpResult =
-        CameraIo.locked { operationOutNow(code, data, *params) }
-
-    private fun operationOutNow(code: Int, data: ByteArray, vararg params: Int): PtpResult {
-        val tid = ++transaction
-        val body = ByteBuffer.allocate(10 + 4 * params.size).order(ByteOrder.LITTLE_ENDIAN)
-            .putInt(DATAPHASE_OUT).putShort(code.toShort()).putInt(tid)
-        params.forEach { body.putInt(it) }
-        output.write(packet(OPERATION_REQUEST, body.array()))
-        output.write(packet(START_DATA, ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
-            .putInt(tid).putLong(data.size.toLong()).array()))
-        output.write(packet(END_DATA, ByteBuffer.allocate(4 + data.size).order(ByteOrder.LITTLE_ENDIAN)
-            .putInt(tid).put(data).array()))
-        output.flush()
-        while (true) {
-            val length = readIntLE(input)
-            val type = readIntLE(input)
-            val remaining = length - 8
-            if (type == OPERATION_RESPONSE) {
-                val response = ByteArray(remaining).also { input.readFully(it) }
-                val resultCode = (response[0].toInt() and 0xFF) or ((response[1].toInt() and 0xFF) shl 8)
-                return PtpResult(resultCode, ByteArray(0))
-            }
-            input.skipFully(remaining)
         }
     }
 
@@ -176,12 +149,12 @@ class PtpIp private constructor(
         runCatching { event.close() }
     }
 
+    /** Says goodbye to the camera first, so it is ready for the next connection sooner. */
     override fun close() {
         if (closed) return
+        readTimeoutMs = CLOSE_TIMEOUT_MS
         runCatching { operation(CLOSE_SESSION) }
-        closed = true
-        runCatching { command.close() }
-        runCatching { event.close() }
+        abort()
     }
 
     companion object {
@@ -189,6 +162,9 @@ class PtpIp private constructor(
         const val RESPONSE_OK = 0x2001
         const val CLOSE_SESSION = 0x1003
         const val DEFAULT_READ_TIMEOUT_MS = 45_000
+        /** While opening: a camera that is ready answers within seconds, and trying again is cheap. */
+        const val OPEN_READ_TIMEOUT_MS = 15_000
+        private const val CLOSE_TIMEOUT_MS = 3_000
 
         private const val INIT_COMMAND_REQUEST = 1
         private const val INIT_COMMAND_ACK = 2
@@ -204,6 +180,7 @@ class PtpIp private constructor(
         private const val PROBE_RESPONSE = 14
         private const val DATAPHASE_NONE_OR_IN = 1
         private const val DATAPHASE_OUT = 2
+        private const val MAX_PACKET = 64 * 1024 * 1024
 
         /** Connects and does the PTP/IP handshake on both connections. */
         fun connect(
@@ -211,6 +188,7 @@ class PtpIp private constructor(
             timeoutMs: Int = 10_000, port: Int = PORT,
         ): PtpIp {
             val command = open(factory, host, port, timeoutMs)
+            var event: Socket? = null
             try {
                 val uuid = UUID.randomUUID()
                 val name = (clientName + "\u0000").toByteArray(Charsets.UTF_16LE)
@@ -218,55 +196,65 @@ class PtpIp private constructor(
                     .putLong(uuid.mostSignificantBits).putLong(uuid.leastSignificantBits)
                     .put(name).putInt(0x00010000)
                 command.getOutputStream().write(packet(INIT_COMMAND_REQUEST, init.array()))
-                val cmdIn = DataInputStream(command.getInputStream())
-                val (type, payload) = readPacket(cmdIn)
+                // One reader for the whole life of the connection: a second one would miss
+                // whatever the first had already read ahead.
+                val input = DataInputStream(command.getInputStream().buffered(256 * 1024))
+                val (type, payload) = readPacket(input)
                 if (type == INIT_FAIL) throw IOException(tr(R.string.err_camera_refuses))
                 if (type != INIT_COMMAND_ACK || payload.size < 4) throw IOException(tr(R.string.err_unexpected_answer))
                 val connection = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN).int
                 val cameraName = runCatching {
-                    String(payload, 20, payload.size - 24, Charsets.UTF_16LE).trimEnd('\u0000')
+                    String(payload, 20, payload.size - 24, Charsets.UTF_16LE).substringBefore('\u0000')
                 }.getOrDefault("")
 
-                val event = open(factory, host, port, timeoutMs)
+                event = open(factory, host, port, timeoutMs)
                 event.getOutputStream().write(
                     packet(INIT_EVENT_REQUEST, ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(connection).array())
                 )
                 val (eventType, _) = readPacket(DataInputStream(event.getInputStream()))
-                if (eventType != INIT_EVENT_ACK) {
-                    event.close()
-                    throw IOException(tr(R.string.err_no_event_channel))
-                }
+                if (eventType != INIT_EVENT_ACK) throw IOException(tr(R.string.err_no_event_channel))
                 event.soTimeout = 0
-                return PtpIp(command, event).also { it.cameraName = cameraName }
+                return PtpIp(command, event, input, cameraName)
             } catch (e: Exception) {
-                command.close()
+                runCatching { command.close() }
+                runCatching { event?.close() }
                 throw e
             }
         }
 
-        private fun open(factory: SocketFactory, host: String, port: Int, timeoutMs: Int): Socket =
-            factory.createSocket().apply {
-                tcpNoDelay = true
-                receiveBufferSize = 4 * 1024 * 1024
-                connect(InetSocketAddress(host, port), timeoutMs)
-                // A stalled camera ends a request after this, instead of hanging the import.
-                soTimeout = DEFAULT_READ_TIMEOUT_MS
+        private fun open(factory: SocketFactory, host: String, port: Int, timeoutMs: Int): Socket {
+            val socket = factory.createSocket()
+            try {
+                socket.tcpNoDelay = true
+                socket.receiveBufferSize = 4 * 1024 * 1024
+                socket.connect(InetSocketAddress(host, port), timeoutMs)
+                socket.soTimeout = OPEN_READ_TIMEOUT_MS
+                return socket
+            } catch (e: Exception) {
+                runCatching { socket.close() }
+                throw e
             }
+        }
 
         private fun packet(type: Int, payload: ByteArray): ByteArray =
             ByteBuffer.allocate(8 + payload.size).order(ByteOrder.LITTLE_ENDIAN)
                 .putInt(8 + payload.size).putInt(type).put(payload).array()
 
-        private fun readPacket(input: DataInputStream): Pair<Int, ByteArray> {
+        /** The type of the next packet and the size of what follows its header. */
+        private fun readHeader(input: DataInputStream): Pair<Int, Int> {
             val length = readIntLE(input)
-            val type = readIntLE(input)
-            if (length < 8 || length > 64 * 1024 * 1024) throw IOException(tr(R.string.err_bad_packet))
-            return type to ByteArray(length - 8).also { input.readFully(it) }
+            if (length < 8 || length > MAX_PACKET) throw IOException(tr(R.string.err_bad_packet))
+            return readIntLE(input) to length - 8
+        }
+
+        private fun readPacket(input: DataInputStream): Pair<Int, ByteArray> {
+            val (type, size) = readHeader(input)
+            return type to ByteArray(size).also { input.readFully(it) }
         }
 
         private fun readIntLE(input: DataInputStream): Int = Integer.reverseBytes(input.readInt())
 
-        private fun DataInputStream.skipFully(n: Int) {
+        private fun DataInputStream.discard(n: Int) {
             var left = n
             while (left > 0) {
                 val skipped = skipBytes(left)

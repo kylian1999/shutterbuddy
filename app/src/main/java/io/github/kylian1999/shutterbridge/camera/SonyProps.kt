@@ -1,15 +1,12 @@
 package io.github.kylian1999.shutterbridge.camera
 
-import io.github.kylian1999.shutterbridge.data.Diagnostics
-import io.github.kylian1999.shutterbridge.data.PtpDeviceInfo
-import io.github.kylian1999.shutterbridge.tr
 import io.github.kylian1999.shutterbridge.R
-import android.util.Log
-import java.io.Closeable
+import io.github.kylian1999.shutterbridge.tr
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import javax.net.SocketFactory
+import java.text.DecimalFormatSymbols
+import java.util.Locale
 
 /** One camera setting as the camera describes it. */
 data class CameraProp(
@@ -22,123 +19,13 @@ data class CameraProp(
     val choices: List<Long> = emptyList(),
     val range: LongRange? = null,
     val step: Long = 1,
+    /** The camera's own words for its values, for cameras that speak in text instead of numbers. */
+    val texts: Map<Long, String>? = null,
 ) {
     val canChange: Boolean get() = writable && enabled && (choices.size > 1 || range != null)
-}
 
-/**
- * A Sony camera in "Smartphone Connect" (remote) mode over Wi-Fi: settings, shutter, movie
- * recording and live view. Not thread-safe: call it from one thread.
- */
-class RemoteCamera private constructor(private val ptp: PtpIp) : Closeable {
-    var model: String = ptp.cameraName.ifBlank { "Camera" }
-        private set
-    private val report = ArrayList<String>()
-    private val props = HashMap<Int, CameraProp>()
-
-    private fun start() {
-        val infoResult = ptp.operation(0x1001)
-        if (!infoResult.ok) throw IOException(tr(R.string.err_not_responding))
-        val info = PtpDeviceInfo.parse(infoResult.data)
-        info?.model?.takeIf { it.isNotBlank() }?.let { model = it }
-        report += info?.describe() ?: listOf("DeviceInfo unreadable (${infoResult.data.size} bytes)")
-        report += "PTP/IP name: ${ptp.cameraName}"
-        val open = ptp.operation(SDIO_OPEN_SESSION, 1, FUNCTION_REMOTE)
-        report += "SDIO_OpenSession(remote): 0x%04X".format(open.code)
-        if (!open.ok) {
-            throw IOException(tr(if (info != null && SDIO_OPEN_SESSION !in info.operations) R.string.err_wifi_protocol_unsupported else R.string.err_not_smartphone_connect))
-        }
-        ptp.operation(SDIO_CONNECT, 1, 0, 0)
-        ptp.operation(SDIO_CONNECT, 2, 0, 0)
-        ptp.operation(SDIO_GET_EXT_DEVICE_INFO, 300)
-        if (!ptp.operation(SDIO_CONNECT, 3, 0, 0).ok) throw IOException(tr(R.string.err_handshake))
-        // The settings list fills a moment after the handshake.
-        for (i in 0 until 10) {
-            refresh()
-            if (props.size > 10) break
-            Thread.sleep(300)
-        }
-        report += "Settings (${props.size}): " + props.values.sortedBy { it.code }.joinToString(" ") {
-            "%04X%s=%d".format(it.code, if (it.canChange) "*" else "", it.value)
-        }
-        val frame = runCatching { liveViewFrame() }.getOrNull()
-        report += "Live view: ${frame?.let { "${it.size} byte JPEG" } ?: "none"}"
-        Diagnostics.record("wifi-remote", report)
-    }
-
-    /** Reads settings that changed since the last call (the first call returns all) and merges them. */
-    fun refresh(): Map<Int, CameraProp> {
-        val r = ptp.operation(SDIO_GET_ALL_EXT_DEVICE_PROP_INFO, 1)
-        if (r.ok) SonyProps.parseAll(r.data).forEach { props[it.code] = it }
-        return HashMap(props)
-    }
-
-    fun setProp(code: Int, value: Long): Boolean {
-        val prop = props[code] ?: return false
-        val ok = ptp.operationOut(SDIO_SET_EXT_DEVICE_PROP_VALUE, SonyProps.encode(prop.type, value), code).ok
-        if (!ok) Log.w(TAG, "Set %04X = %d refused".format(code, value))
-        return ok
-    }
-
-    /** Presses (true) or releases (false) a camera button. */
-    private fun button(code: Int, down: Boolean): Boolean =
-        ptp.operationOut(SDIO_CONTROL_DEVICE, SonyProps.encode(0x0004, if (down) 2 else 1), code).ok
-
-    /** Half press for focus, full press, release: one photo, saved on the card. */
-    fun takePhoto(): Boolean {
-        button(BUTTON_S1, true)
-        Thread.sleep(350)
-        val ok = button(BUTTON_S2, true)
-        Thread.sleep(150)
-        button(BUTTON_S2, false)
-        button(BUTTON_S1, false)
-        return ok
-    }
-
-    fun movie(start: Boolean): Boolean {
-        val ok = button(BUTTON_MOVIE, true)
-        Thread.sleep(100)
-        button(BUTTON_MOVIE, false)
-        Log.i(TAG, "Movie ${if (start) "start" else "stop"}: $ok")
-        return ok
-    }
-
-    /** One live view frame as JPEG, or null when the camera has none ready. */
-    fun liveViewFrame(): ByteArray? {
-        val r = ptp.operation(GET_OBJECT, LIVE_VIEW_HANDLE)
-        if (!r.ok || r.data.size < 8) return null
-        return SonyProps.liveViewJpeg(r.data)
-    }
-
-    override fun close() = ptp.close()
-
-    companion object {
-        private const val TAG = "ShutterBuddy"
-        private const val GET_OBJECT = 0x1009
-        private const val SDIO_CONNECT = 0x9201
-        private const val SDIO_GET_EXT_DEVICE_INFO = 0x9202
-        private const val SDIO_SET_EXT_DEVICE_PROP_VALUE = 0x9205
-        private const val SDIO_CONTROL_DEVICE = 0x9207
-        private const val SDIO_GET_ALL_EXT_DEVICE_PROP_INFO = 0x9209
-        private const val SDIO_OPEN_SESSION = 0x9210
-        private const val FUNCTION_REMOTE = 0
-        private const val LIVE_VIEW_HANDLE = 0xFFFFC002.toInt()
-        const val BUTTON_S1 = 0xD2C1
-        const val BUTTON_S2 = 0xD2C2
-        const val BUTTON_MOVIE = 0xD2C8
-
-        fun open(factory: SocketFactory, host: String): RemoteCamera {
-            val ptp = PtpIp.connect(factory, host, "ShutterBuddy")
-            val cam = RemoteCamera(ptp)
-            try {
-                return cam.also { it.start() }
-            } catch (e: Exception) {
-                Diagnostics.record("wifi-remote", cam.report + "Failed: ${e.message}")
-                ptp.close()
-                throw e
-            }
-        }
-    }
+    /** A value as the camera would show it. */
+    fun text(value: Long = this.value): String = texts?.get(value) ?: SonyProps.format(code, value)
 }
 
 /** Sony's extended property datasets, and how to show their values. */
@@ -150,9 +37,65 @@ object SonyProps {
     const val EXPOSURE_BIAS = 0x5010
     const val SHUTTER = 0xD20D
     const val ISO = 0xD21E
+    const val DRIVE = 0x5013
+    const val METERING = 0x500B
+    const val FOCUS_AREA = 0xD22C
     const val BATTERY = 0xD218
     const val SHOTS_LEFT = 0xD249
     const val MOVIE_RECORDING = 0xD21D
+    /** What the autofocus is doing: 1 nothing, 2 and 6 in focus, 3 cannot focus, 5 following. */
+    const val FOCUS_FOUND = 0xD213
+
+    /** The settings the remote shows, in this order; each camera shows the ones it has. */
+    val DIALS = listOf(
+        EXPOSURE_MODE, F_NUMBER, SHUTTER, ISO, EXPOSURE_BIAS, WHITE_BALANCE, FOCUS_MODE, DRIVE, FOCUS_AREA, METERING,
+    )
+
+    const val MANUAL_FOCUS = 1L
+
+    /** Settings with many special values: only those with a name can be chosen from the app. */
+    fun hasName(code: Int, value: Long): Boolean = when (code) {
+        DRIVE -> drive(value) != null
+        FOCUS_AREA -> focusArea(value) != null
+        METERING -> metering(value) != null
+        else -> true
+    }
+
+    // Newer cameras put a group number in the upper half; the lower half is the same everywhere.
+    private fun drive(value: Long): String? = when ((value and 0xFFFF).toInt()) {
+        0x0001 -> tr(R.string.drive_single)
+        0x0002, 0x8011 -> tr(R.string.drive_continuous, "Hi")
+        0x8010 -> tr(R.string.drive_continuous, "Hi+")
+        0x8015 -> tr(R.string.drive_continuous, "Mid")
+        0x8012 -> tr(R.string.drive_continuous, "Lo")
+        0x8013 -> tr(R.string.drive_continuous, "").trim()
+        0x8014 -> tr(R.string.drive_continuous, "SP")
+        0x8005 -> tr(R.string.drive_timer, 2)
+        0x8003 -> tr(R.string.drive_timer, 5)
+        0x8004 -> tr(R.string.drive_timer, 10)
+        else -> null
+    }
+
+    private fun focusArea(value: Long): String? = when (value.toInt()) {
+        0x0001 -> tr(R.string.area_wide)
+        0x0002 -> tr(R.string.area_zone)
+        0x0003 -> tr(R.string.area_center)
+        0x0101 -> tr(R.string.area_spot, "S")
+        0x0102 -> tr(R.string.area_spot, "M")
+        0x0103 -> tr(R.string.area_spot, "L")
+        0x0104 -> tr(R.string.area_spot, "+")
+        else -> null
+    }
+
+    private fun metering(value: Long): String? = when (value.toInt()) {
+        0x0003, 0x8001 -> tr(R.string.metering_multi)
+        0x0002, 0x8002 -> tr(R.string.area_center)
+        0x0004, 0x8004 -> "Spot"
+        0x8005 -> "Spot L"
+        0x8003 -> tr(R.string.metering_average)
+        0x8006 -> tr(R.string.metering_highlight)
+        else -> null
+    }
 
     private val SIZES = mapOf(1 to 1, 2 to 1, 3 to 2, 4 to 2, 5 to 4, 6 to 4, 7 to 8, 8 to 8)
 
@@ -167,6 +110,7 @@ object SonyProps {
         0xFFFF -> { val n = bb.get().toInt() and 0xFF; bb.position(bb.position() + 2 * n); 0L }
         else -> if (type and 0x4000 != 0) {
             val n = bb.int
+            if (n < 0 || n > bb.remaining()) throw IOException("array of $n")
             repeat(n) { read(bb, type and 0x0FFF) }
             0L
         } else throw IOException("type %04x".format(type))
@@ -179,7 +123,7 @@ object SonyProps {
         val bb = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
         val count = bb.long
         try {
-            repeat(count.toInt().coerceAtMost(1000)) {
+            repeat(count.coerceIn(0, 1000).toInt()) {
                 val code = bb.short.toInt() and 0xFFFF
                 val type = bb.short.toInt() and 0xFFFF
                 val getSet = bb.get().toInt()
@@ -225,6 +169,7 @@ object SonyProps {
 
     /** The JPEG inside a live view object: offset and size of the image come first. */
     fun liveViewJpeg(data: ByteArray): ByteArray? {
+        if (data.size < 8) return null
         val bb = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
         val offset = bb.getInt(0)
         val size = bb.getInt(4)
@@ -240,6 +185,9 @@ object SonyProps {
         WHITE_BALANCE -> tr(R.string.prop_wb)
         FOCUS_MODE -> tr(R.string.prop_focus)
         EXPOSURE_MODE -> tr(R.string.prop_mode)
+        DRIVE -> tr(R.string.prop_drive)
+        FOCUS_AREA -> tr(R.string.prop_focus_area)
+        METERING -> tr(R.string.prop_metering)
         else -> "%04X".format(code)
     }
 
@@ -314,12 +262,15 @@ object SonyProps {
             0x8087 -> "S&Q M"
             else -> "%X".format(value)
         }
+        DRIVE -> drive(value) ?: "%X".format(value)
+        FOCUS_AREA -> focusArea(value) ?: "%X".format(value)
+        METERING -> metering(value) ?: "%X".format(value)
         else -> value.toString()
     }
 
     private fun trim(v: Double): String {
-        val s = String.format(java.util.Locale.ROOT, "%.1f", v)
-        val sep = java.text.DecimalFormatSymbols.getInstance().decimalSeparator
+        val s = String.format(Locale.ROOT, "%.1f", v)
+        val sep = DecimalFormatSymbols.getInstance().decimalSeparator
         return (if (s.endsWith(".0")) s.dropLast(2) else s).replace('.', sep)
     }
 }

@@ -48,7 +48,7 @@ import io.github.kylian1999.shutterbridge.MainActivity
 import io.github.kylian1999.shutterbridge.R
 import io.github.kylian1999.shutterbridge.data.LastStatus
 import io.github.kylian1999.shutterbridge.data.Settings
-import io.github.kylian1999.shutterbridge.data.StatusStore
+import io.github.kylian1999.shutterbridge.data.CameraStore
 import io.github.kylian1999.shutterbridge.geo.CameraLink
 import io.github.kylian1999.shutterbridge.geo.LinkState
 import io.github.kylian1999.shutterbridge.geo.LocationService
@@ -69,13 +69,13 @@ class CameraWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Responsive(setOf(SMALL, WIDE))
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val status = StatusStore.load(context)
-        val s = Settings(context).state.value
-        val tracking = s.tracking
+        val status = CameraStore.status.value
+        val camera = CameraStore.active
+        val tracking = Settings(context).state.value.tracking
         val link = CameraLink.state.value
         val linkText = when {
-            s.bleAddress.isBlank() -> context.getString(R.string.w_not_paired)
-            !s.locationToCamera -> context.getString(R.string.w_off)
+            camera?.paired != true -> context.getString(R.string.w_not_paired)
+            !camera.locationToCamera -> context.getString(R.string.w_off)
             link is LinkState.Connected -> context.getString(R.string.w_connected)
             link is LinkState.Waiting -> context.getString(R.string.w_waiting)
             link is LinkState.Connecting -> context.getString(R.string.link_connecting)
@@ -88,7 +88,7 @@ class CameraWidget : GlanceAppWidget() {
         provideContent {
             GlanceTheme {
                 if (LocalSize.current.width < 200.dp) Small(status, linked, shutter)
-                else Wide(context, status, tracking, linkText, linked, shutter)
+                else Wide(context, camera?.label, status, tracking, linkText, linked, shutter)
             }
         }
     }
@@ -115,7 +115,7 @@ private fun Small(status: LastStatus, linked: Boolean, shutter: Boolean) {
 }
 
 @Composable
-private fun Wide(context: Context, status: LastStatus, tracking: Boolean, linkText: String, linked: Boolean, shutter: Boolean) {
+private fun Wide(context: Context, name: String?, status: LastStatus, tracking: Boolean, linkText: String, linked: Boolean, shutter: Boolean) {
     Column(GlanceModifier.fillMaxSize().background(Bg).cornerRadius(24.dp).padding(14.dp)) {
         Row(GlanceModifier.fillMaxWidth().clickable(actionStartActivity<MainActivity>()), verticalAlignment = Alignment.CenterVertically) {
             Box(GlanceModifier.size(32.dp).background(OrangeDim).cornerRadius(16.dp), contentAlignment = Alignment.Center) {
@@ -123,7 +123,7 @@ private fun Wide(context: Context, status: LastStatus, tracking: Boolean, linkTe
             }
             Spacer(GlanceModifier.width(10.dp))
             Column(GlanceModifier.defaultWeight()) {
-                Text(status.model.ifBlank { "ShutterBuddy" }, style = TextStyle(color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold))
+                Text(name ?: "ShutterBuddy", style = TextStyle(color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold))
                 Text(seenText(context, status), style = TextStyle(color = TextMuted, fontSize = 11.sp), maxLines = 1)
             }
             if (shutter) ShutterButton(40)
@@ -207,7 +207,7 @@ class ToggleRoute : ActionCallback {
         val settings = Settings(context)
         val on = !settings.state.value.tracking
         settings.update { it.copy(tracking = on) }
-        runCatching { if (on) LocationService.start(context) else LocationService.stop(context) }
+        LocationService.refresh(context)
         CameraWidget().updateAll(context)
     }
 }

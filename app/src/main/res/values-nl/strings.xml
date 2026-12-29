@@ -34,7 +34,6 @@
     <string name="err_db">De camera noemt %1$d bestanden, maar kan ze niet beschrijven. Herstel op de camera de beelddatabase: Menu → Instellingen → Opnamemedia → Beeld-DB herstellen.</string>
     <string name="err_handshake" formatted="false">Handshake met de camera mislukt</string>
     <string name="err_mass_storage" formatted="false">De camera staat op Massaopslag. Zet hem op MTP: MENU → Netwerk → USB-verbinding → MTP (of Instellingen → USB-verbinding), en sluit de kabel opnieuw aan.</string>
-    <string name="err_need_wifi_name" formatted="false">Vul eerst bij Importeren → wifi de netwerknaam van de camera in.</string>
     <string name="err_no_bt_permission" formatted="false">Geen toestemming voor Bluetooth</string>
     <string name="err_no_event_channel" formatted="false">De camera opent geen eventverbinding</string>
     <string name="err_no_location_service" formatted="false">De camera biedt geen locatiefunctie aan. Zet op de camera Locatie-info koppelen aan.</string>
@@ -68,12 +67,8 @@
     <string name="greet_night" formatted="false">Goedenacht</string>
     <string name="higher" formatted="false">Hoger</string>
     <string name="home_connect_to_start" formatted="false">Sluit je camera aan om te beginnen</string>
-    <string name="home_connected_to">Verbonden met %1$s</string>
-    <string name="home_live" formatted="false">Live</string>
-    <string name="home_live_view" formatted="false">Livebeeld</string>
     <string name="home_new">%1$d nieuw</string>
     <string name="home_no_route_today" formatted="false">Vandaag nog geen route</string>
-    <string name="home_not_paired" formatted="false">Nog niet gekoppeld · tik om te koppelen</string>
     <string name="home_now_live" formatted="false">Nu live via wifi</string>
     <string name="home_now_via">Nu verbonden via %1$s</string>
     <string name="home_places">%1$d plekken</string>
@@ -82,7 +77,6 @@
     <string name="home_today_route">Vandaag %1$s · %2$d punten</string>
     <string name="home_total">%1$d in totaal</string>
     <string name="home_usb_or_wifi" formatted="false">USB of wifi</string>
-    <string name="home_wait_camera_on" formatted="false">Wacht tot de camera aangaat</string>
     <string name="home_your_camera" formatted="false">Je camera</string>
     <string name="hour_minus" formatted="false">−1 u</string>
     <string name="hour_plus" formatted="false">+1 u</string>
@@ -98,11 +92,8 @@
     </plurals>
     <string name="import_done" formatted="false">Klaar</string>
     <string name="import_failed">Niet gelukt (%1$d):</string>
-    <string name="import_keep_connected" formatted="false">Houd de camera aangesloten. Het scherm blijft aan tijdens het importeren.</string>
     <string name="import_left">" · nog %1$s"</string>
     <string name="import_more">…en %1$d meer</string>
-    <string name="import_progress_file">%1$d van %2$d · %3$s</string>
-    <string name="import_running" formatted="false">Importeren…</string>
     <string name="import_speed">" · %1$s/s"</string>
     <string name="import_stopped" formatted="false">Gestopt</string>
     <string name="import_title" formatted="false">Importeren</string>
@@ -193,12 +184,11 @@
     <string name="seen_today">Laatst gezien vandaag om %1$s</string>
     <string name="seen_via">" via %1$s"</string>
     <string name="seen_yesterday">Laatst gezien gisteren om %1$s</string>
+    <string name="select" formatted="false">Selecteer</string>
     <string name="select_all" formatted="false">Selecteer alles</string>
     <string name="selected" formatted="false">Geselecteerd</string>
     <string name="selection_clear" formatted="false">Selectie wissen</string>
     <string name="settings_about" formatted="false">Over</string>
-    <string name="settings_about_text">ShutterBuddy %1$s · importeren via USB en wifi, bediening met livebeeld, locatie via Bluetooth</string>
-    <string name="settings_clock" formatted="false">Correctie cameraklok</string>
     <string name="settings_clock_reset" formatted="false">Terug naar 0</string>
     <string name="settings_clock_sub" formatted="false">Loopt de camera achter, tel er minuten bij op. Loopt hij voor, trek ze eraf. De tijdzone hoef je niet te corrigeren: die volgt je locatie op de route, en zonder route geldt de tijdzone van je telefoon.</string>
     <string name="settings_geotag" formatted="false">Locatie in bestanden zetten</string>
@@ -216,7 +206,6 @@
     <string name="settings_reset_text" formatted="false">Bestanden op je telefoon blijven staan. De app vergeet alleen wat al is overgezet.</string>
     <string name="settings_reset_title" formatted="false">Importgeschiedenis wissen?</string>
     <string name="settings_title" formatted="false">Instellingen</string>
-    <string name="shots_left">%1$d foto\'s over</string>
     <string name="sony_camera" formatted="false">Sony-camera</string>
     <string name="state_off" formatted="false">Staat uit</string>
     <string name="tab_home" formatted="false">Overzicht</string>
@@ -274,10 +263,7 @@
     <string name="yesterday" formatted="false">Gisteren</string>
     <string name="err_wifi_protocol_unsupported">Deze camera biedt (nog) niet het wifi-protocol dat ShutterBuddy gebruikt. Deel een camerarapport via Instellingen, dan kan ondersteuning worden toegevoegd.</string>
     <string name="settings_compat">Camera-ondersteuning</string>
-    <string name="settings_report">Camerarapport delen</string>
-    <string name="settings_report_sub">Wat je camera ondersteunt, om meer camera\'s te kunnen ondersteunen. Zonder serienummers, adressen of wachtwoorden.</string>
     <string name="settings_report_empty">Verbind eerst een camera (USB, wifi of Bluetooth).</string>
-    <string name="action_share">Delen</string>
     <string name="notif_location_blocked">Locatie heeft \"Altijd toestaan\" nodig als de camera de app start</string>
     <string name="notif_remote_ready">Bluetooth-ontspanknop klaar</string>
     <string name="notif_camera_on">Verbonden met je camera</string>
@@ -320,7 +306,6 @@
     <string name="cameras_switch">Wissel van camera</string>
     <string name="cameras_manage">Camera\'s beheren</string>
     <string name="action_save">Opslaan</string>
-    <string name="action_open">Openen</string>
 
     <!-- Verbindingslampje -->
     <string name="lamp_connected">Verbonden</string>
@@ -363,6 +348,8 @@
     <string name="credits_osm">Kaartgegevens © OpenStreetMap-bijdragers, beschikbaar onder de Open Database License (ODbL). De kaarttegels worden geleverd door de OpenStreetMap Foundation.</string>
     <string name="credits_osm_link">openstreetmap.org/copyright</string>
     <string name="credits_libs">Opensourcesoftware</string>
+    <string name="credits_protocol_title">Cameraprotocollen</string>
+    <string name="credits_protocol">Wat openbaar bekend is over hoe Sony-camera\'s met een telefoon praten, dankzij libgphoto2, ImagingEdge4Linux, rocc, pysony en sony-pm-alt.</string>
     <string name="credits_source">Broncode en meldingen</string>
     <string name="credits_trademark">Sony, Alpha en de namen van cameramodellen zijn handelsmerken van Sony Group Corporation.</string>
     <string name="import_recommended">Aanbevolen</string>
@@ -399,7 +386,6 @@
     <string name="qr_not_wifi">Die QR-code bevat geen wifi-gegevens. Gebruik die op het scherm Naar smartphone verzenden van de camera.</string>
     <string name="qr_denied">Om de code te scannen heeft de app de camera van de telefoon nodig.</string>
     <string name="qr_allow">Camera toestaan</string>
-    <string name="qr_scanned">Uit de QR-code gelezen: %1$s</string>
     <string name="diag_title">Uitgebreide diagnose</string>
     <string name="diag_sub">Legt elke cameravraag, elk Bluetooth-bericht en elke statuswijziging vast, om terug te lezen of te delen als er iets misgaat. Zonder wachtwoorden, locaties of netwerknamen. Zet het uit als je klaar bent.</string>
     <string name="diag_size">Vastgelegd: %1$s</string>
@@ -430,6 +416,7 @@
     <string name="home_take_photo">Foto maken</string>
     <string name="home_take_photo_ready">Tik om te fotograferen</string>
     <string name="home_take_photo_off">Niet verbonden</string>
+    <string name="shutter_refused">De camera deed het niet. Sluit het menu of verzendscherm en probeer opnieuw.</string>
     <string name="shutter_not_connected">De camera is niet via Bluetooth verbonden. Zet hem aan en wacht op de verbinding.</string>
     <string name="import_reconnecting">Opnieuw verbinden… (%1$d van %2$d klaar)</string>
     <string name="err_file_gone">%1$s staat niet meer op de kaart</string>
@@ -510,4 +497,42 @@
     <string name="remote_notif_movie_stop">Film stoppen</string>
     <string name="remote_notif_photo_sent">Foto gemaakt om %1$s</string>
     <string name="remote_notif_movie_sent">Filmknop ingedrukt om %1$s</string>
+    <string name="err_vpn_blocks">Je VPN blokkeert de verbinding met de camera. Zet de VPN uit zolang je de camera gebruikt, of zet ShutterBuddy bij de uitgezonderde apps in je VPN-app (vaak \"split tunneling\" genoemd). De Android-instelling staat onder Instellingen → Netwerk en internet → VPN: \"Verbindingen zonder VPN blokkeren\".</string>
+    <string name="err_network_blocked">Android staat niet toe dat ShutterBuddy het wifinetwerk van de camera gebruikt. Meestal komt dat door een VPN met \"Verbindingen zonder VPN blokkeren\" aan, of door een werkprofiel of apparaatbeleid. Zet dat uit en probeer het opnieuw.</string>
+    <string name="area_center">Midden</string>
+    <string name="area_spot">Spot %1$s</string>
+    <string name="area_wide">Breed</string>
+    <string name="area_zone">Zone</string>
+    <string name="drive_single">Enkel</string>
+    <string name="drive_continuous">Continu %1$s</string>
+    <string name="drive_timer">Timer %1$d s</string>
+    <string name="metering_multi">Multi</string>
+    <string name="metering_average">Gemiddeld</string>
+    <string name="metering_highlight">Hooglicht</string>
+    <string name="prop_drive">Transport</string>
+    <string name="prop_focus_area">Scherpstelgebied</string>
+    <string name="prop_metering">Lichtmeting</string>
+    <string name="err_camera_silent">De camera geeft geen antwoord meer. Zet hem uit en weer aan als dat zo blijft.</string>
+    <string name="err_card_reading_stopped">De camera stopte halverwege zijn lijst met bestanden. Misschien ging hij uit om stroom te sparen.</string>
+    <string name="err_import_busy">Er loopt nog een import. Wacht tot die klaar is, of stop hem eerst.</string>
+    <string name="err_phone_full">Er is niet genoeg vrije ruimte op je telefoon.</string>
+    <string name="remote_reconnecting">Verbinding weg, opnieuw verbinden…</string>
+    <string name="settings_clock_of">Klokcorrectie voor %1$s</string>
+    <string name="day_unknown">Onbekende datum</string>
+    <plurals name="import_not_tried">
+        <item quantity="one">%1$d bestand nog niet gekopieerd</item>
+        <item quantity="other">%1$d bestanden nog niet gekopieerd</item>
+    </plurals>
+    <plurals name="card_unread">
+        <item quantity="one">De camera kon %1$d bestand niet lezen. Vernieuw om het opnieuw te proberen.</item>
+        <item quantity="other">De camera kon %1$d bestanden niet lezen. Vernieuw om het opnieuw te proberen.</item>
+    </plurals>
+    <plurals name="card_unknown">
+        <item quantity="one">%1$d bestand zonder naam niet getoond. Probeer USB.</item>
+        <item quantity="other">%1$d bestanden zonder naam niet getoond. Probeer USB.</item>
+    </plurals>
+    <plurals name="card_unnamed">
+        <item quantity="one">%1$d bestand kwam zonder naam binnen en telt niet mee als nieuw.</item>
+        <item quantity="other">%1$d bestanden kwamen zonder naam binnen en tellen niet mee als nieuw.</item>
+    </plurals>
 </resources>

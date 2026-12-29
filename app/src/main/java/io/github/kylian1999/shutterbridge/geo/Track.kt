@@ -24,15 +24,9 @@ class Track(fixes: List<Fix>) {
      * within [maxGapMs], otherwise the nearest fix within [maxGapMs], otherwise null.
      */
     fun locate(time: Long, maxGapMs: Long): Fix? {
-        if (fixes.isEmpty()) return null
-        var lo = 0
-        var hi = fixes.size - 1
-        while (lo < hi) { // first fix with time >= target
-            val mid = (lo + hi) / 2
-            if (fixes[mid].time < time) lo = mid + 1 else hi = mid
-        }
-        val after = fixes[lo].takeIf { it.time >= time }
-        val before = if (after == null) fixes.last() else fixes.getOrNull(lo - 1)
+        val next = firstFrom(fixes, time)
+        val after = fixes.getOrNull(next)
+        val before = fixes.getOrNull(next - 1)
 
         val beforeOk = before != null && time - before.time <= maxGapMs
         val afterOk = after != null && after.time - time <= maxGapMs
@@ -55,22 +49,29 @@ class Track(fixes: List<Fix>) {
         }
     }
 
-    fun nearestGapMs(time: Long): Long? = fixes.minOfOrNull { abs(it.time - time) }
-
     /**
      * The phone's time zone at [time]: that of the nearest fix with a known zone, if it is
      * within [maxGapMs]. Phones set their zone from the mobile network, so this is the zone
      * of wherever you were.
      */
     fun zoneAt(time: Long, maxGapMs: Long = ZONE_MAX_GAP_MS): ZoneId? {
-        var best: Fix? = null
-        for (f in fixes) {
-            if (f.zone == null) continue
-            if (best == null || abs(f.time - time) < abs(best.time - time)) best = f
+        val after = firstFrom(zoned, time)
+        val best = listOfNotNull(zoned.getOrNull(after - 1), zoned.getOrNull(after)).minByOrNull { abs(it.time - time) } ?: return null
+        if (abs(best.time - time) > maxGapMs) return null
+        return runCatching { ZoneId.of(best.zone) }.getOrNull()
+    }
+
+    private val zoned: List<Fix> by lazy { this.fixes.filter { it.zone != null } }
+
+    /** The index of the first fix at [time] or later; the size of the list when there is none. */
+    private fun firstFrom(list: List<Fix>, time: Long): Int {
+        var lo = 0
+        var hi = list.size
+        while (lo < hi) {
+            val mid = (lo + hi) / 2
+            if (list[mid].time < time) lo = mid + 1 else hi = mid
         }
-        val fix = best ?: return null
-        if (abs(fix.time - time) > maxGapMs) return null
-        return runCatching { ZoneId.of(fix.zone) }.getOrNull()
+        return lo
     }
 
     companion object {

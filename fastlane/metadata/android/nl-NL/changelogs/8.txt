@@ -1,0 +1,2 @@
+- Maakt sneller en betrouwbaarder verbinding met de wifi van de camera
+- Zegt het als een VPN op je telefoon de camera blokkeert

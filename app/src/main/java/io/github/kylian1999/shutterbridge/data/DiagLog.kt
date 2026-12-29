@@ -117,15 +117,23 @@ object DiagLog {
         context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
+    /** Which cameras are saved and what is known of each; no names, addresses or passwords. */
+    private fun cameras(): String {
+        val list = CameraStore.list
+        return "Cameras (${list.cameras.size}): " + list.cameras.joinToString("; ") { c ->
+            "${c.model.ifBlank { "model unknown" }} ${c.firmware}".trim() + (if (c.id == list.activeId) " [active]" else "") +
+                " paired=${c.paired} wifiSaved=${c.hasWifi} protocol=${c.protocol ?: "-"} locationToCamera=${c.locationToCamera} clock=${c.clockOffsetMinutes}"
+        }
+    }
+
     private fun header(context: Context): String {
         val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()
         val s = Settings(context).state.value
         return listOf(
             "ShutterBuddy $version diagnostics, ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())}",
             "Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
-            "Settings: paired=${s.bleAddress.isNotBlank()} camera=${s.bleName.ifBlank { "-" }} locationToCamera=${s.locationToCamera} " +
-                "autoStart=${s.autoStart} wifiSaved=${s.wifiSsid.isNotBlank()} autoImport=${s.autoImport} importRaw=${s.importRaw} " +
-                "geotag=${s.geotag} route=${s.tracking}",
+            "Settings: autoStart=${s.autoStart} autoImport=${s.autoImport} importRaw=${s.importRaw} geotag=${s.geotag} route=${s.tracking}",
+            cameras(),
         ).joinToString("\n")
     }
 }

@@ -63,10 +63,16 @@ class ImportService : Service() {
             return START_NOT_STICKY
         }
         createChannels()
-        val running = CameraSession.importState.value as? ImportState.Running
-        if (running == null) { stopSelf(); return START_NOT_STICKY }
-        startForeground(NOTIFICATION_ID, progressNotification(running), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-        holdLocks()
+        // Android closes the app when this call does not come, so it goes first, also when the
+        // import is over by now (a full phone is noticed before the first byte).
+        val state = CameraSession.importState.value
+        startForeground(NOTIFICATION_ID, progressNotification(state as? ImportState.Running ?: ImportState.Running(null, 0)),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        when (state) {
+            is ImportState.Running -> holdLocks()
+            is ImportState.Done -> { finish(state); return START_NOT_STICKY }
+            ImportState.Idle -> { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
+        }
         if (!started) {
             started = true
             scope.launch {
@@ -91,15 +97,18 @@ class ImportService : Service() {
     private fun finish(done: ImportState.Done) {
         stopForeground(STOP_FOREGROUND_REMOVE)
         val r = done.result
-        val title = getString(if (r.cancelled) R.string.import_stopped else R.string.import_done)
+        val title = getString(if (r.cancelled || r.stoppedBecause != null) R.string.import_stopped else R.string.import_done)
         val text = buildString {
             append(resources.getQuantityString(R.plurals.import_count, r.imported, r.imported))
             if (r.failed.isNotEmpty()) append(" · ").append(getString(R.string.import_failed_short, r.failed.size))
+            if (r.notTried > 0) append(" · ").append(resources.getQuantityString(R.plurals.import_not_tried, r.notTried, r.notTried))
+            r.stoppedBecause?.let { append("\n").append(it) }
         }
         manager().notify(DONE_ID, Notification.Builder(this, CHANNEL_DONE)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(title)
             .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(openApp())
             .setAutoCancel(true)
             .build())
