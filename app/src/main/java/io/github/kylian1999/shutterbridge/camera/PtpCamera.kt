@@ -83,6 +83,7 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
                 Log.w(TAG, "Card: ${files.size} files, $unnamed without a name, $unread not described by the camera, ${unknown.size} without a name or known type")
             }
             if (unknown.isNotEmpty()) describeUnknown()
+            if (lookingFor == null && Log.isLoggable(PROBE, Log.DEBUG)) probe()
             return CardListing(files.sortedByDescending { it.cameraTime }, unread, unknown.size)
         }
 
@@ -118,32 +119,51 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
                     format, group.size, group.count { it.second.size == 0L }, group.count { it.second.cameraTime <= 0 },
                     group.groupingBy { it.first and 0xF }.eachCount().entries.joinToString { "%X (%d×)".format(it.key, it.value) }))
             }
-            // Only when asked for with "adb shell setprop log.tag.$PROBE DEBUG": a camera may stop
-            // answering altogether when it is asked for something it does not have.
-            if (!Log.isLoggable(PROBE, Log.DEBUG)) return
+        }
+
+        /**
+         * Tries out what this camera can do, for the log only. Runs only when asked for with
+         * "adb shell setprop log.tag.$PROBE DEBUG": a camera may stop answering altogether when
+         * it is asked for something it does not have. What was tried is not tried again the
+         * next time the card is read, so the rest still gets its turn after such a stop.
+         */
+        private fun probe() {
+            fun ask(what: String, code: Int, vararg params: Int) {
+                val step = "$what (%04X %s)".format(code, params.joinToString(",") { "%X".format(it) })
+                if (!probed.add(step)) return
+                Log.d(PROBE, "$step…")
+                val started = SystemClock.elapsedRealtime()
+                val r = ptp.operation(code, *params)
+                Log.d(PROBE, "$step: %04X, %d bytes in %d ms: %s".format(
+                    r.code, r.data.size, SystemClock.elapsedRealtime() - started, r.data.take(160).joinToString("") { "%02x".format(it) }))
+            }
+            val strange = unknown.groupBy { it.first and 0xF }.values.flatMap { setOf(it.first().first, it.last().first) }
             val timeout = ptp.readTimeoutMs
             try {
                 ptp.readTimeoutMs = PROBE_TIMEOUT_MS
-                for ((handle, _) in unknown.groupBy { it.first and 0xF }.values.flatMap { setOf(it.first(), it.last()) }) probe(handle)
+                for (handle in strange) {
+                    ask("info", GET_OBJECT_INFO, handle)
+                    ask("type", GET_OBJECT_PROP_VALUE, handle, PROP_OBJECT_FORMAT)
+                    ask("size", GET_OBJECT_PROP_VALUE, handle, PROP_OBJECT_SIZE)
+                    ask("name", GET_OBJECT_PROP_VALUE, handle, PROP_OBJECT_FILE_NAME)
+                }
+                // Can it describe a whole folder at once? One of files with a name, and a strange one.
+                files.firstOrNull()?.let { ask("one file at once", GET_OBJECT_PROP_LIST, it.handle, 0, ALL, 0, 0) }
+                val folders = listOfNotNull(files.firstOrNull()?.handle, strange.firstOrNull()).mapNotNull { describe(it)?.parent }.distinct()
+                for (folder in folders) {
+                    storages.firstOrNull()?.let { handles(it, folder) }
+                    ask("names in a folder", GET_OBJECT_PROP_LIST, folder, 0, PROP_OBJECT_FILE_NAME, 0, 1)
+                    ask("everything in a folder", GET_OBJECT_PROP_LIST, folder, 0, ALL, 0, 1)
+                }
+                ask("names on the card", GET_OBJECT_PROP_LIST, ALL, 0, PROP_OBJECT_FILE_NAME, 0, 0)
+                for (handle in strange) ask("thumbnail", GET_THUMB, handle)
+                for (handle in strange) ask("first bytes", GET_PARTIAL_LARGE_OBJECT, handle, 0, 0, 32)
+                Log.d(PROBE, "Done")
             } catch (e: IOException) {
                 Log.w(PROBE, "The camera stopped answering: ${e.message}")
             } finally {
                 ptp.readTimeoutMs = timeout
             }
-        }
-
-        private fun probe(handle: Int) {
-            fun ask(what: String, code: Int, vararg params: Int) {
-                Log.d(PROBE, "%08X %s…".format(handle, what))
-                val r = ptp.operation(code, *params)
-                Log.d(PROBE, "%08X %s: %04X, %d bytes: %s".format(handle, what, r.code, r.data.size, r.data.take(96).joinToString("") { "%02x".format(it) }))
-            }
-            ask("info", GET_OBJECT_INFO, handle)
-            ask("type", GET_OBJECT_PROP_VALUE, handle, PROP_OBJECT_FORMAT)
-            ask("size", GET_OBJECT_PROP_VALUE, handle, PROP_OBJECT_SIZE)
-            ask("name", GET_OBJECT_PROP_VALUE, handle, PROP_OBJECT_FILE_NAME)
-            ask("thumbnail", GET_THUMB, handle)
-            ask("first bytes", GET_PARTIAL_LARGE_OBJECT, handle, 0, 0, 32)
         }
 
         /**
@@ -323,6 +343,8 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
         private const val TAG = "ShutterBuddy"
         private const val PROBE = "ShutterBuddyProbe"
         private const val PROBE_TIMEOUT_MS = 8_000
+        private const val ALL = -1
+        private val probed = HashSet<String>()
         /** A healthy camera pauses up to ~13 s per 8 MB part; past this it has stopped sending. */
         private const val DOWNLOAD_READ_TIMEOUT_MS = 20_000
         private const val GET_STORAGE_IDS = 0x1004
@@ -331,6 +353,7 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
         private const val GET_OBJECT_INFO = 0x1008
         private const val GET_THUMB = 0x100A
         private const val GET_OBJECT_PROP_VALUE = 0x9803
+        private const val GET_OBJECT_PROP_LIST = 0x9805
         private const val GET_PARTIAL_LARGE_OBJECT = 0x9211
         private const val SET_CONTENTS_TRANSFER_MODE = 0x9212
         const val PROP_BATTERY_LEVEL = 0x5001

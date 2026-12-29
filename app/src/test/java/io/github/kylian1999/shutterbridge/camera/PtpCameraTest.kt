@@ -88,8 +88,8 @@ class PtpCameraTest {
         fake.fill(5); fake.nameless += 101; fake.typeless += 101
         assertEquals(4, open().listFiles().files.size)
         assertTrue(0x9211 in fake.requests && 0x100A in fake.requests)
-        fake.silentOn += 0x100A
-        assertEquals("the list is there all the same", 4, open().listFiles().files.size)
+        fake.nameless += 102; fake.typeless += 102; fake.silentOn += 0x100A
+        assertEquals("the list is there all the same", 3, open().listFiles().files.size)
     }
 
     @Test fun refusedFilesMakeTheListIncomplete() {
