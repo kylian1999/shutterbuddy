@@ -3,6 +3,7 @@ package io.github.kylian1999.shutterbridge.camera
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 /** Answers a ZV-E10 gave over Wi-Fi. */
@@ -19,7 +20,7 @@ class ObjectPropListTest {
     private val deleted = "530b004001dc060001000100530b004002dc040001b1530b004003dc04000000530b004004dc08000000000000000000530b004007dcffff01"
 
     @Test fun readsAPhotoAndADeletedOne() {
-        val all = PtpData.objectPropList(bytes("0f000000$deleted$photo"))!!
+        val all = PtpData.objectPropList(bytes("0f000000$deleted$photo")) { fail("nothing went wrong: $it") }!!
         val info = all.getValue(0x40000BE3)
         assertEquals("DSC05007.ARW", info.name)
         assertEquals(0xB101, info.format)

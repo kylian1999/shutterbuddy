@@ -59,17 +59,19 @@ object PtpData {
      * A ZV-E10 writes an empty text as a length of 1 without the character that should follow,
      * which cannot be told apart from the real thing on the spot. So it is read by the book
      * first, and then the way that camera does it: only the right way ends exactly at the end.
-     * [onFailure] is told where both went wrong.
+     * [onFailure] is told where it went wrong when neither works.
      */
     fun objectPropList(data: ByteArray, onFailure: (String) -> Unit = {}): Map<Int, ObjectInfo>? {
+        val failures = ArrayList<String>()
         for (bareEmpty in listOf(false, true)) {
             val bb = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
             runCatching { objectPropList(bb, bareEmpty) }.onSuccess { return it }.onFailure { e ->
                 val at = bb.position()
                 val around = data.copyOfRange((at - 48).coerceAtLeast(0), (at + 16).coerceAtMost(data.size))
-                onFailure("at $at of ${data.size} ($e): ${around.joinToString("") { "%02x".format(it) }}")
+                failures += "at $at of ${data.size} ($e): ${around.joinToString("") { "%02x".format(it) }}"
             }
         }
+        failures.forEach(onFailure)
         return null
     }
 

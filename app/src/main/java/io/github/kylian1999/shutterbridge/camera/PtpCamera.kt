@@ -375,8 +375,8 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
         private const val TAG = "ShutterBuddy"
         private const val ALL = -1
         /**
-         * A ZV-E10 needs 4.6 seconds to answer for the whole card, for 86 objects as well as for
-         * 190, and about 0.1 for a single one. So a card with a few files is read file by file.
+         * A ZV-E10 needs 3 to 5 seconds to answer for the whole card, for 82 objects as well as
+         * for 190, and about 0.1 for a single one. So a card with a few files is read file by file.
          */
         private const val WHOLE_CARD_FROM = 30
         private const val COMPARE_PER_TYPE = 2
