@@ -55,15 +55,32 @@ object PtpData {
     /**
      * The answer to GetObjectPropList: name, size, type and date of many objects at once. Null
      * when it cannot be read to the end; objects with something missing are left out.
+     *
+     * A ZV-E10 writes an empty text as a length of 1 without the character that should follow,
+     * which cannot be told apart from the real thing on the spot. So it is read by the book
+     * first, and then the way that camera does it: only the right way ends exactly at the end.
+     * [onFailure] is told where both went wrong.
      */
-    fun objectPropList(data: ByteArray): Map<Int, ObjectInfo>? = runCatching {
-        val bb = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+    fun objectPropList(data: ByteArray, onFailure: (String) -> Unit = {}): Map<Int, ObjectInfo>? {
+        for (bareEmpty in listOf(false, true)) {
+            val bb = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+            runCatching { objectPropList(bb, bareEmpty) }.onSuccess { return it }.onFailure { e ->
+                val at = bb.position()
+                val around = data.copyOfRange((at - 48).coerceAtLeast(0), (at + 16).coerceAtMost(data.size))
+                onFailure("at $at of ${data.size} ($e): ${around.joinToString("") { "%02x".format(it) }}")
+            }
+        }
+        return null
+    }
+
+    private fun objectPropList(bb: ByteBuffer, bareEmpty: Boolean): Map<Int, ObjectInfo> {
         val found = LinkedHashMap<Int, HashMap<Int, Any>>()
         repeat(bb.int) {
             val handle = bb.int
             val property = bb.short.toInt() and 0xFFFF
-            found.getOrPut(handle) { HashMap() }[property] = value(bb, bb.short.toInt() and 0xFFFF)
+            found.getOrPut(handle) { HashMap() }[property] = value(bb, bb.short.toInt() and 0xFFFF, bareEmpty)
         }
+        require(!bb.hasRemaining()) { "${bb.remaining()} bytes left" }
         val all = LinkedHashMap<Int, ObjectInfo>()
         for ((handle, p) in found) {
             val format = p[0xDC02] as? Long ?: continue
@@ -73,18 +90,18 @@ object PtpData {
             if (date == null && format.toInt() != FORMAT_ASSOCIATION && (name.isNotEmpty() || size > 0)) continue
             all[handle] = ObjectInfo(format.toInt(), size, 0, name, date?.ifEmpty { null }, null)
         }
-        all
-    }.getOrNull()
+        return all
+    }
 
     /** One value of the PTP data type [type]: a String, a Long, or Unit for what the app has no use for. */
-    private fun value(bb: ByteBuffer, type: Int): Any = when (type) {
+    private fun value(bb: ByteBuffer, type: Int, bareEmpty: Boolean): Any = when (type) {
         1, 2 -> bb.get().toLong() and 0xFF
         3, 4 -> bb.short.toLong() and 0xFFFF
         5, 6 -> bb.int.toLong() and 0xFFFFFFFFL
         7, 8 -> bb.long
         9, 10 -> bb.position(bb.position() + 16).let { }
-        0xFFFF -> string(bb)
-        in 0x4001..0x400A -> { val n = bb.int; require(n >= 0); repeat(n) { value(bb, type - 0x4000) } }
+        0xFFFF -> if (bareEmpty && bb.get(bb.position()).toInt() == 1) { bb.get(); "" } else string(bb)
+        in 0x4001..0x400A -> { val n = bb.int; require(n >= 0); repeat(n) { value(bb, type - 0x4000, bareEmpty) } }
         else -> throw IllegalArgumentException("data type $type")
     }
 

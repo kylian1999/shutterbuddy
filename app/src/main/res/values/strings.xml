@@ -418,6 +418,7 @@
     <string name="home_take_photo">Take photo</string>
     <string name="home_take_photo_ready">Tap to shoot</string>
     <string name="home_take_photo_off">Not connected</string>
+    <string name="shutter_refused">The camera didn\'t take it. Close its menu or send screen and try again.</string>
     <string name="shutter_not_connected">The camera is not connected over Bluetooth. Turn it on and wait for the connection.</string>
     <string name="import_reconnecting">Connecting again… (%1$d of %2$d done)</string>
     <string name="err_file_gone">%1$s is no longer on the card</string>

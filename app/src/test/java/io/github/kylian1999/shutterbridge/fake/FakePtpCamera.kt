@@ -52,6 +52,8 @@ class FakePtpCamera(
     /** Describes the whole card in one answer (0x9805); [leavesOut] is missing from it. */
     @Volatile var describesAll = false
     val leavesOut: MutableSet<Int> = Collections.synchronizedSet(HashSet())
+    /** Empty texts in that answer are a length of 1 and nothing else, as a ZV-E10 writes them. */
+    @Volatile var bareEmptyTexts = true
     /** The date the whole-card answer gives every file, when it is not the right one. */
     @Volatile var otherDate: String? = null
     /** Files the camera refuses to describe. */
@@ -212,13 +214,14 @@ class FakePtpCamera(
     private fun describeAll(): ByteArray {
         val parts = items.filter { it.handle !in leavesOut }.flatMap { item ->
             fun part(property: Int, type: Int, value: ByteArray) = le(item.handle) + le(property).copyOf(2) + le(type).copyOf(2) + value
+            fun text(s: String) = if (s.isEmpty()) (if (bareEmptyTexts) byteArrayOf(1) else byteArrayOf(1, 0, 0)) else string(s)
             val gone = item.handle in leftovers
             listOf(
                 part(0xDC01, 6, le(item.storage)), part(0xDC02, 4, le(item.format).copyOf(2)), part(0xDC03, 4, le(0).copyOf(2)),
                 part(0xDC04, 8, le(if (gone) 0 else item.data?.size ?: 0) + le(0)),
-                part(0xDC07, 0xFFFF, string(if (gone || item.handle in nameless) "" else item.name)),
+                part(0xDC07, 0xFFFF, text(if (gone || item.handle in nameless) "" else item.name)),
             ) + if (item.data == null) emptyList() else listOf(
-                part(0xDC08, 0xFFFF, string(if (gone) NO_DATE else otherDate ?: item.date)), part(0xDC87, 6, le(6000)), part(0xDC88, 6, le(4000)),
+                part(0xDC08, 0xFFFF, string(if (gone) NO_DATE else otherDate ?: item.date)), part(0xDC87, 6, le(6000)), part(0xDC88, 6, le(4000)), part(0xDC44, 0xFFFF, text("")),
             )
         }
         return parts.fold(java.io.ByteArrayOutputStream().apply { write(le(parts.size)) }) { all, part -> all.apply { write(part) } }.toByteArray()

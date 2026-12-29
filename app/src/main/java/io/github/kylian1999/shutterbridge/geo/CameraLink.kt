@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import io.github.kylian1999.shutterbridge.R
@@ -128,11 +129,16 @@ class CameraLink(private val context: Context, val address: String, private val 
         remote.value = BleRemote()
     }
 
+    /** A camera on its send screen or in a menu refuses the buttons (a ZV-E10 with status 144). */
+    private fun pressed(ok: Boolean) {
+        if (!ok) Toast.makeText(context, tr(R.string.shutter_refused), Toast.LENGTH_LONG).show()
+    }
+
     /** Half press, full press, release: one photo, like the shutter button on a Sony remote. */
     fun shutter(): Boolean {
         val s = session?.takeIf { remote.value.available } ?: return false
         s.write(SonyBle.REMOTE_COMMAND, SonyBle.FOCUS_DOWN)
-        main.postDelayed({ s.write(SonyBle.REMOTE_COMMAND, SonyBle.SHUTTER_DOWN) }, 300)
+        main.postDelayed({ s.write(SonyBle.REMOTE_COMMAND, SonyBle.SHUTTER_DOWN, ::pressed) }, 300)
         main.postDelayed({ s.write(SonyBle.REMOTE_COMMAND, SonyBle.SHUTTER_UP) }, 450)
         main.postDelayed({ s.write(SonyBle.REMOTE_COMMAND, SonyBle.FOCUS_UP) }, 500)
         return true
@@ -181,7 +187,7 @@ class CameraLink(private val context: Context, val address: String, private val 
     /** Presses the movie button: starts or stops recording. */
     fun record(): Boolean {
         val s = session?.takeIf { remote.value.available } ?: return false
-        s.write(SonyBle.REMOTE_COMMAND, SonyBle.RECORD_DOWN)
+        s.write(SonyBle.REMOTE_COMMAND, SonyBle.RECORD_DOWN, ::pressed)
         main.postDelayed({ s.write(SonyBle.REMOTE_COMMAND, SonyBle.RECORD_UP) }, 150)
         return true
     }

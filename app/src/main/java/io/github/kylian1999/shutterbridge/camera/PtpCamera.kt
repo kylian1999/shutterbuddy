@@ -79,6 +79,10 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
         /** What the camera told about the whole card at once, by handle. */
         private var described: Map<Int, PtpData.ObjectInfo> = emptyMap()
         private val comparedPerType = HashMap<Int, Int>()
+        /** How much there is to ask about, as far as known: what was there last time, or was listed by now. */
+        private var toAsk = known.size
+        /** To find one file, asking until it turns up is quicker. */
+        private var askWholeCard = lookingFor == null
         private val camera = identity.body ?: identity.model
         private var refusedInARow = 0
         /** Something the camera did describe, to ask for again when it starts refusing. */
@@ -87,8 +91,6 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
             private set
 
         fun read(): CardListing {
-            // To find one file, asking until it turns up is quicker.
-            if (lookingFor == null) described = wholeCard()
             for (storage in storages) folder(storage, ROOT, 0)
             val unnamed = files.count { it.unnamed }
             if (unnamed + unread + unknown.size + gone > 0) {
@@ -120,7 +122,7 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
             } finally {
                 ptp.readTimeoutMs = timeout
             }
-            val all = if (result.ok) PtpData.objectPropList(result.data) else null
+            val all = if (result.ok) PtpData.objectPropList(result.data) { Log.w(TAG, "Whole card answer not understood $it") } else null
             Log.i(TAG, "Whole card at once: %04X, %d objects in %d ms".format(result.code, all?.size ?: 0, SystemClock.elapsedRealtime() - started))
             if (all.isNullOrEmpty()) return emptyMap()
             slowOnly -= camera
@@ -151,6 +153,13 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
             val children = handles(storage, folder)
             if (children == null) { refused(); return }
             refusedInARow = 0
+            toAsk += children.size
+            if (askWholeCard && toAsk >= WHOLE_CARD_FROM) {
+                askWholeCard = false
+                described = wholeCard()
+                // Files are only described properly right after their own folder was listed.
+                if (described.isNotEmpty()) handles(storage, folder)
+            }
             val nameless = ArrayList<Pair<Int, PtpData.ObjectInfo>>()
             for (handle in children.reversed()) {
                 if (found != null) return
@@ -365,11 +374,16 @@ class PtpCamera private constructor(private val session: SonyPtp.Session) : Came
     companion object {
         private const val TAG = "ShutterBuddy"
         private const val ALL = -1
+        /**
+         * A ZV-E10 needs 4.6 seconds to answer for the whole card, for 86 objects as well as for
+         * 190, and about 0.1 for a single one. So a card with a few files is read file by file.
+         */
+        private const val WHOLE_CARD_FROM = 30
         private const val COMPARE_PER_TYPE = 2
         private const val CONFIRM_GONE = 2
         /** Cameras ([CameraIdentity.body] or else the model) that did not answer when asked for the whole card. */
         private val slowOnly: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
-        /** Describing a file takes a ZV-E10 about 25 ms, and it only answers when it has them all. */
+        /** Generous: how long it takes a camera with thousands of files is not known. */
         @Volatile internal var wholeCardTimeoutMs = 45_000
         /** A healthy camera pauses up to ~13 s per 8 MB part; past this it has stopped sending. */
         private const val DOWNLOAD_READ_TIMEOUT_MS = 20_000

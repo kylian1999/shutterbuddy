@@ -416,6 +416,7 @@
     <string name="home_take_photo">Foto maken</string>
     <string name="home_take_photo_ready">Tik om te fotograferen</string>
     <string name="home_take_photo_off">Niet verbonden</string>
+    <string name="shutter_refused">De camera deed het niet. Sluit het menu of verzendscherm en probeer opnieuw.</string>
     <string name="shutter_not_connected">De camera is niet via Bluetooth verbonden. Zet hem aan en wacht op de verbinding.</string>
     <string name="import_reconnecting">Opnieuw verbinden… (%1$d van %2$d klaar)</string>
     <string name="err_file_gone">%1$s staat niet meer op de kaart</string>

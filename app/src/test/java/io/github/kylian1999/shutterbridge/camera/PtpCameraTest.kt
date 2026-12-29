@@ -84,7 +84,10 @@ class PtpCameraTest {
     }
 
     /** The same list, whether asked for file by file or all at once. */
-    @Test fun theWholeCardAtOnceGivesTheSameList() {
+    @Test fun theWholeCardAtOnceGivesTheSameList() = sameListAtOnce()
+    @Test fun theSameByTheBook() { fake.bareEmptyTexts = false; sameListAtOnce() }
+
+    private fun sameListAtOnce() {
         fake.fill(60); fake.folder(3, 1, "101MSDCF")
         fake.file(300, 3, "DSC09999.ARW", date = "20261213T090000"); fake.file(301, 3, "C0001.MP4", date = "20261213T100000")
         fake.file(302, 3, "C0001.XML"); fake.nameless += 105; fake.leftovers += 110..149
@@ -114,6 +117,13 @@ class PtpCameraTest {
         assertTrue("${fake.requests.size} requests instead of more than 200", fake.requests.size < 45)
     }
 
+    /** Asking for everything takes a ZV-E10 seconds: not worth it for a few photos. */
+    @Test fun aFewPhotosAreReadOneByOne() {
+        fake.fill(10); fake.describesAll = true
+        assertEquals(10, open().listFiles().files.size)
+        assertFalse(0x9805 in fake.requests)
+    }
+
     @Test fun whatTheWholeCardAnswerLeavesOutIsAskedFor() {
         fake.fill(30); fake.describesAll = true; fake.leavesOut += listOf(1, 107, 108, 130)
         val list = open().listFiles()
@@ -132,14 +142,14 @@ class PtpCameraTest {
     }
 
     @Test fun cancellingSaysNothingAboutTheCamera() {
-        fake.fill(5); fake.describesAll = true; fake.silentOn += 0x9805
+        fake.fill(40); fake.describesAll = true; fake.silentOn += 0x9805
         val first = open()
         val reading = kotlin.concurrent.thread { runCatching { first.listFiles() } }
         val until = System.nanoTime() + 5_000_000_000
         while (0x9805 !in fake.requests && System.nanoTime() < until) Thread.sleep(10)
         first.abort(); reading.join(5_000)
         fake.silentOn.clear(); fake.requests.clear()
-        assertEquals(5, open().listFiles().files.size)
+        assertEquals(40, open().listFiles().files.size)
         assertTrue("asked again", 0x9805 in fake.requests)
     }
 
@@ -147,11 +157,11 @@ class PtpCameraTest {
         val timeout = PtpCamera.wholeCardTimeoutMs
         PtpCamera.wholeCardTimeoutMs = 300
         try {
-            fake.fill(5); fake.describesAll = true; fake.silentOn += 0x9805
+            fake.fill(40); fake.describesAll = true; fake.silentOn += 0x9805
             val first = open()
             try { first.listFiles(); fail() } catch (e: IOException) { }
             assertFalse("the app connects again", first.alive)
-            assertEquals(5, open().listFiles().files.size)
+            assertEquals(40, open().listFiles().files.size)
         } finally { PtpCamera.wholeCardTimeoutMs = timeout }
     }
 
